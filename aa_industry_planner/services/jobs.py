@@ -77,7 +77,8 @@ def compatible(job, step):
     if expected_facility is None and step.service_id:
         expected_facility = step.service.facility.structure_id
     return (
-        job.user_id == step.plan.user_id
+        not step.historical
+        and job.user_id == step.plan.user_id
         and job.product_type_id == step.item_type_id
         and job.blueprint_type_id == step.blueprint_type_id
         and JOB_ACTIVITIES.get(job.activity_id) == step.activity
@@ -94,7 +95,7 @@ def allocate_job(user, job_id, step_id, *, refresh_progress=True, reassign=False
     step = (
         PlanStep.objects.select_for_update()
         .select_related("plan", "service__facility")
-        .get(pk=step_id, plan__user=user, plan__archived=False)
+        .get(pk=step_id, plan__user=user, plan__archived=False, historical=False)
     )
     if not compatible(job, step):
         raise ValueError("Job product, blueprint, activity and facility must match the plan step.")
@@ -105,7 +106,7 @@ def allocate_job(user, job_id, step_id, *, refresh_progress=True, reassign=False
         raise ValueError("This job is already assigned to another step.")
     assigned = (
         step.allocations.exclude(job=job)
-        .filter(job__source__in=authorized_sources(user))
+        .filter(job__source__in=authorized_sources(user), historical=False)
         .exclude(job__status__in=["cancelled", "reverted"])
         .aggregate(total=Sum("quantity"))["total"]
         or 0
@@ -113,7 +114,9 @@ def allocate_job(user, job_id, step_id, *, refresh_progress=True, reassign=False
     quantity = min(job_output(job), max(0, step.output_quantity - assigned))
     if not quantity:
         raise ValueError("This step is already covered or the job has no known output.")
-    JobAllocation.objects.update_or_create(job=job, defaults={"step": step, "quantity": quantity})
+    JobAllocation.objects.update_or_create(
+        job=job, defaults={"step": step, "quantity": quantity, "historical": False}
+    )
     if job.auto_link_disabled:
         IndustryJob.objects.filter(pk=job.pk).update(auto_link_disabled=False)
     if refresh_progress:
@@ -132,10 +135,12 @@ def unallocate_job(user, job_id):
 def update_progress(user, *, extra_step_ids=()):
     sources = authorized_sources(user)
     steps = list(
-        PlanStep.objects.filter(Q(plan__archived=False) | Q(pk__in=extra_step_ids), plan__user=user)
+        PlanStep.objects.filter(
+            Q(plan__archived=False) | Q(pk__in=extra_step_ids), plan__user=user, historical=False
+        )
     )
     allocations = list(
-        JobAllocation.objects.filter(step__in=steps)
+        JobAllocation.objects.filter(step__in=steps, historical=False)
         .select_related("job")
         .order_by("job__start_date", "job__job_id")
     )
@@ -190,9 +195,9 @@ def reconcile_jobs(user):
         auto_link_disabled=False,
     ).order_by("start_date", "job_id")
     steps = list(
-        PlanStep.objects.filter(plan__user=user, plan__archived=False)
+        PlanStep.objects.filter(plan__user=user, plan__archived=False, historical=False)
         .select_related("plan", "service__facility")
-        .defer("plan__snapshot")
+        .defer("plan__snapshot", "plan__refresh_backup")
         .annotate(
             replenishes_stock=Exists(
                 ReplenishmentTask.objects.filter(

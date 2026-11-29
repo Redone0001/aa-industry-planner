@@ -60,7 +60,11 @@
               <td>{{ job.end_date|date:'d M Y H:i' }}</td>
               <td class="aip-job-assignment">
                 {% if job.allocation %}
-                  <a href="{% url 'aa_industry_planner:plan' job.allocation.step.plan_id %}#step-{{ job.allocation.step.position }}">#{{ job.allocation.step.plan_id }} · Step {{ job.allocation.step.position }}</a>
+                  {% if job.allocation.historical %}
+                    <a href="{% url 'aa_industry_planner:plan' job.allocation.step.plan_id %}#job-history">#{{ job.allocation.step.plan_id }} · Completed job history</a>
+                  {% else %}
+                    <a href="{% url 'aa_industry_planner:plan' job.allocation.step.plan_id %}#step-{{ job.allocation.step.position }}">#{{ job.allocation.step.plan_id }} · Step {{ job.allocation.step.position }}</a>
+                  {% endif %}
                 {% else %}<span class="text-body-secondary">Unassigned</span>{% endif %}
                 {% if job.match_note %}<small>{{ job.match_note }}</small>{% endif %}
                 {% if job.assignment_choices or job.allocation %}

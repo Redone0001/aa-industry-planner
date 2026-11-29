@@ -59,20 +59,21 @@ def evaluate_watches(user):
         existing = (
             ReplenishmentTask.objects.filter(watch=watch)
             .select_related("plan")
-            .defer("plan__snapshot")
+            .defer("plan__snapshot", "plan__refresh_backup")
             .first()
         )
         incoming_jobs = incoming[watch.item_type_id]
         coverage = sum(incoming_jobs.values())
         if existing and existing.plan and not existing.plan.archived:
-            root = existing.plan.steps.filter(item_type=watch.item_type).first()
+            root = existing.plan.steps.filter(item_type=watch.item_type, historical=False).first()
             if (
                 root
                 and root.details.get("context", {}).get("structure_id")
                 in locations.item_scope(watch.item_type_id).location_ids
             ):
                 allocations = list(
-                    root.allocations.exclude(job__status__in=["cancelled", "reverted"])
+                    root.allocations.filter(historical=False)
+                    .exclude(job__status__in=["cancelled", "reverted"])
                     .values_list("job_id", "quantity")
                 )
                 allocated = sum(amount for _, amount in allocations)

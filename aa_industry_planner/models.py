@@ -488,6 +488,7 @@ class ProductionPlan(models.Model):
     )
     refreshed_at = models.DateTimeField(null=True, blank=True)
     snapshot = models.JSONField(default=dict)
+    refresh_backup = models.JSONField(null=True, blank=True)
 
     class Meta:
         ordering = ["-created_at"]
@@ -553,6 +554,7 @@ class PlanStep(models.Model):
     ongoing_quantity = models.PositiveBigIntegerField(default=0)
     service = models.ForeignKey(FacilityService, null=True, on_delete=models.SET_NULL)
     details = models.JSONField(default=dict)
+    historical = models.BooleanField(default=False)
 
     class Meta:
         ordering = ["position"]
@@ -642,6 +644,7 @@ class JobAllocation(models.Model):
     job = models.OneToOneField(IndustryJob, on_delete=models.CASCADE, related_name="allocation")
     step = models.ForeignKey(PlanStep, on_delete=models.CASCADE, related_name="allocations")
     quantity = models.PositiveBigIntegerField()
+    historical = models.BooleanField(default=False)
 
 
 class InventoryWatch(models.Model):

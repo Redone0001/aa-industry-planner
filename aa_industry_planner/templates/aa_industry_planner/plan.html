@@ -5,6 +5,12 @@
   <div><h2 class="h5">{{ plan.name|default:plan.item_type.name }}</h2><p>{% include 'aa_industry_planner/plan_targets.html' %}</p><small>Plan #{{ plan.pk }} · Calculated {{ plan.calculated_at|date:'d M Y H:i' }}{% if not plan.use_inventory %} · Inventory ignored for calculation{% endif %} {% if plan.archived %}<span class="badge text-bg-secondary">Archived</span>{% endif %}</small></div>
   <div class="aip-actions">
     {% if not plan.archived %}<form method="post" action="{% url 'aa_industry_planner:refresh_plan' plan.pk %}">{% csrf_token %}<button class="btn btn-primary">Refresh plan</button></form>{% endif %}
+    {% if not plan.archived and undo_refresh_token %}
+    <form method="post" action="{% url 'aa_industry_planner:undo_refresh' plan.pk %}">
+      {% csrf_token %}<input type="hidden" name="refresh" value="{{ undo_refresh_token }}">
+      <button class="btn btn-outline-secondary">Undo last refresh</button>
+    </form>
+    {% endif %}
     <form method="post" action="{% url 'aa_industry_planner:archive_plan' plan.pk %}">{% csrf_token %}<button class="btn btn-secondary">{% if plan.archived %}Restore plan{% else %}Archive plan{% endif %}</button></form>
     {% if plan.archived %}<a class="btn btn-outline-danger" href="{% url 'aa_industry_planner:delete_archived_plan' plan.pk %}">Remove plan</a>{% endif %}
   </div>
@@ -68,6 +74,7 @@
 {% for step in steps %}{% include 'aa_industry_planner/plan_step.html' %}{% empty %}<div class="aip-empty compact"><h3 class="h6">No production steps needed</h3><p>The requested output is already in inventory or is configured as a buy/import input.</p></div>{% endfor %}
 <div class="aip-empty compact" data-step-filter-empty hidden><h3 class="h6">No steps match this filter</h3><button class="btn btn-secondary btn-sm" type="button" data-step-filter-reset>Show all steps</button></div>
 {% if covered_steps %}<details class="aip-details"><summary>{{ covered_steps|length }} production step{{ covered_steps|length|pluralize }} covered by purchases</summary><ul>{% for item in covered_steps %}<li>{{ item.name }}</li>{% endfor %}</ul></details>{% endif %}
+{% if job_history %}{% include 'aa_industry_planner/plan_job_history.html' %}{% endif %}
 </section>
 <div{% if not plan.archived and steps and candidate_jobs %} class="aip-two-col"{% endif %}><section class="aip-panel card" id="buy-list" data-buy-list>
   <h2 class="h5">Buy / import list</h2>

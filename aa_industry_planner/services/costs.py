@@ -88,9 +88,12 @@ def refresh_market_prices(production):
             fetched_at=timezone.now().isoformat(),
         )
     snapshot = dict(production.snapshot, market_prices=quotes)
-    # A later plan calculation takes priority over a slower market request.
+    # Ignore responses from calculations that were replaced or undone.
     ProductionPlan.objects.filter(
-        pk=production.pk, refreshed_at=production.refreshed_at, archived=False
+        pk=production.pk,
+        refreshed_at=production.refreshed_at,
+        archived=False,
+        refresh_backup__isnull=False,
     ).update(snapshot=snapshot)
 
 

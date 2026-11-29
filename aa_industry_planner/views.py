@@ -92,7 +92,7 @@ from .services.locations import (
     lookup_storage_name,
     storage_choices,
 )
-from .services.planning import create_plan_for_targets
+from .services.planning import create_plan_for_targets, undo_plan_refresh
 from .services.planning import refresh_plan as refresh_production_plan
 from .services.presentation import (
     fee_presentation,
@@ -194,7 +194,7 @@ def plans(request):
             return redirect("aa_industry_planner:plan", pk=production.pk)
         except PlanningError as exc:
             form.add_error(None, str(exc))
-    saved = user_plans(request.user).defer("snapshot")
+    saved = user_plans(request.user).defer("snapshot", "refresh_backup")
     return page(
         request,
         "plans",
@@ -205,14 +205,25 @@ def plans(request):
     )
 
 
+def current_plan_steps():
+    allocations = JobAllocation.objects.filter(historical=False).select_related("job")
+    return (
+        PlanStep.objects.filter(historical=False)
+        .select_related("item_type", "service__facility")
+        .prefetch_related(Prefetch("allocations", queryset=allocations))
+    )
+
+
 @planner_access
 def production_queue(request):
-    plans = user_plans(request.user).filter(archived=False).order_by("created_at", "pk")
+    plans = (
+        user_plans(request.user).filter(archived=False).defer("refresh_backup")
+        .order_by("created_at", "pk")
+    )
     if not plans.exists():
         return page(request, "production_queue")
     reconcile_jobs(request.user)
-    steps = PlanStep.objects.select_related("item_type").prefetch_related("allocations__job")
-    plans = list(plans.prefetch_related(Prefetch("steps", queryset=steps)))
+    plans = list(plans.prefetch_related(Prefetch("steps", queryset=current_plan_steps())))
     queue = build_production_queue(request.user, plans)
     preferences, _ = UserPreferences.objects.get_or_create(user=request.user)
     return page(
@@ -234,11 +245,7 @@ def plan_detail(request, pk):
 
 def _plan_page(request, production, settings_form=None, blueprints_formset=None):
     reconcile_jobs(request.user)
-    steps = list(
-        production.steps.select_related("item_type", "service__facility").prefetch_related(
-            "allocations__job"
-        )
-    )
+    steps = list(current_plan_steps().filter(plan=production))
     snapshot = production.snapshot
     target_demand = target_production(snapshot)
     locations = InventoryLocations(request.user)
@@ -343,9 +350,25 @@ def _plan_page(request, production, settings_form=None, blueprints_formset=None)
         for (tid, location), facility in reaction_sites.items()
     ]
     allocations = [a for s in steps for a in s.allocations.all()]
-    outputs = job_outputs([a.job for a in allocations])
-    for allocation in allocations:
+    asset_dates = asset_snapshot_dates(job_sources)
+    historical_allocations = list(
+        JobAllocation.objects.filter(
+            step__plan=production,
+            historical=True,
+            job__source_id__in=asset_dates,
+            job__status__in=["ready", "delivered"],
+        )
+        .select_related("job", "step__item_type")
+    )
+    all_allocations = allocations + historical_allocations
+    outputs = job_outputs([a.job for a in all_allocations])
+    for allocation in all_allocations:
         allocation.actual_output = outputs[allocation.job_id]
+    job_history = sorted(
+        (a for a in all_allocations if a.job.finished and a.job.source_id in asset_dates),
+        key=lambda a: (a.job.end_date, a.job.job_id),
+        reverse=True,
+    )
     preferences, _ = UserPreferences.objects.get_or_create(user=request.user)
     capacity = capacity_status(request.user, preferences)
     timing = estimate_schedule(
@@ -363,9 +386,7 @@ def _plan_page(request, production, settings_form=None, blueprints_formset=None)
         stock_at_locations(sources, locations.names, assets),
         checked,
         available_services=services,
-        job_inputs=job_inputs_for_plan(
-            steps, asset_snapshot_dates(job_sources), locations.names, target_demand
-        ),
+        job_inputs=job_inputs_for_plan(steps, asset_dates, locations.names, target_demand),
         materials_by_step={
             int(tid): {int(item): amount for item, amount in row["materials"].items()}
             for tid, row in remaining.items()
@@ -437,8 +458,10 @@ def _plan_page(request, production, settings_form=None, blueprints_formset=None)
         "plan",
         plan=production,
         steps=steps,
+        job_history=job_history,
+        undo_refresh_token=production.refreshed_at.isoformat() if production.refresh_backup else "",
         progress=plan_progress(steps),
-        jobs_to_deliver=sum(a.quantity > 0 and a.job.status == "ready" for a in allocations),
+        jobs_to_deliver=sum(a.quantity > 0 and a.job.status == "ready" for a in job_history),
         timing=timing,
         cost=cost,
         capacity=capacity,
@@ -519,6 +542,23 @@ def refresh_plan(request, pk):
             request,
             f"{detached} job link(s) no longer match this calculation and were released. The jobs remain in All jobs; no EVE jobs were cancelled.",
         )
+    return redirect("aa_industry_planner:plan", pk=pk)
+
+
+@planner_access
+@require_POST
+def undo_refresh(request, pk):
+    try:
+        skipped = undo_plan_refresh(request.user, pk, request.POST.get("refresh"))
+    except ProductionPlan.DoesNotExist as exc:
+        raise Http404 from exc
+    except PlanningError as exc:
+        messages.error(request, str(exc))
+    else:
+        messages.success(request, "The previous plan calculation was restored.")
+        if skipped:
+            links = "link was" if skipped == 1 else "links were"
+            messages.warning(request, f"{skipped} previous job {links} unavailable.")
     return redirect("aa_industry_planner:plan", pk=pk)
 
 
@@ -813,8 +853,10 @@ def jobs(request):
     visible_jobs = IndustryJob.objects.filter(
         user=request.user, source__in=authorized_sources(request.user)
     )
-    qs = visible_jobs.select_related("source", "allocation__step__plan").order_by(
-        "-start_date", "-job_id"
+    qs = (
+        visible_jobs.select_related("source", "allocation__step__plan")
+        .defer("allocation__step__plan__snapshot", "allocation__step__plan__refresh_backup")
+        .order_by("-start_date", "-job_id")
     )
     jobs_page = Paginator(qs, 100).get_page(request.GET.get("page"))
     page_jobs = list(jobs_page)
@@ -859,7 +901,9 @@ def assign_job(request, pk):
             request, "Job unassigned. Automatic matching is disabled until you assign it again."
         )
     elif target.isdecimal():
-        step = get_object_or_404(PlanStep, pk=target, plan__user=request.user, plan__archived=False)
+        step = get_object_or_404(
+            PlanStep, pk=target, plan__user=request.user, plan__archived=False, historical=False
+        )
         try:
             allocate_job(request.user, job.pk, step.pk, reassign=True)
             messages.success(
@@ -876,8 +920,8 @@ def assign_job(request, pk):
 @planner_access
 @require_POST
 def link_job(request, pk):
-    production = get_object_or_404(ProductionPlan, pk=pk, user=request.user)
-    step = get_object_or_404(PlanStep, pk=request.POST.get("step"), plan=production)
+    production = get_object_or_404(ProductionPlan, pk=pk, user=request.user, archived=False)
+    step = get_object_or_404(PlanStep, pk=request.POST.get("step"), plan=production, historical=False)
     job = get_object_or_404(
         IndustryJob,
         pk=request.POST.get("job"),

@@ -340,6 +340,120 @@ def test_refresh_keeps_compatible_job_links_and_progress(user, source, recipes, 
     assert job.allocation.step_id == step.pk
 
 
+def test_refresh_preserves_completed_subjobs_when_stock_covers_the_step_and_is_used_later(
+    user, source, types, assigned_facility, client
+):
+    add_recipe(types, 1, {2: 2})
+    add_recipe(types, 2, {5: 3})
+    plan = create_plan(user, 1, 1, default_me=0)
+    component = plan.steps.get(item_type_id=2)
+    job = make_job(user, source, blueprint_type_id=102, product_type_id=2, status="delivered")
+    allocate_job(user, job.pk, component.pk)
+    stock = ManualStock.objects.create(
+        source=InventorySource.objects.create(user=user, kind="manual", name="Stock"),
+        item_type=types[2], facility=assigned_facility, quantity=2,
+    )
+    client.force_login(user)
+    refresh_url = reverse("aa_industry_planner:refresh_plan", args=[plan.pk])
+    url = reverse("aa_industry_planner:plan", args=[plan.pk])
+    assert client.post(refresh_url).status_code == 302
+    page = client.get(url)
+    assert [step.item_type_id for step in page.context["steps"]] == [1]
+    (entry,) = page.context["job_history"]
+    assert entry.historical and entry.job_id == job.pk and entry.step_id == component.pk
+    assert b"Completed job history" in page.content and b"Earlier calculation" in page.content
+    assert page.context["multibuy"] == ""
+
+    # The delivered output is consumed by a new parent job before the next refresh.
+    stock.delete()
+    parent_job = make_job(user, source, job_id=456, runs=1, status="delivered")
+    allocate_job(user, parent_job.pk, plan.steps.get(item_type_id=1).pk)
+    assert client.post(refresh_url).status_code == 302
+    page = client.get(url)
+    assert {entry.job_id for entry in page.context["job_history"]} == {job.pk, parent_job.pk}
+    assert page.context["multibuy"] == ""
+    revived = next(step for step in page.context["steps"] if step.item_type_id == 2)
+    assert revived.pk == component.pk and not revived.completed_quantity
+    assert not revived.allocations.all()
+    assert b"#job-history" in client.get(reverse("aa_industry_planner:jobs")).content
+
+
+def test_undo_refresh_restores_calculation_settings_and_previous_job_links(
+    user, other_user, source, types, assigned_facility, client
+):
+    add_recipe(types, 1, {2: 2})
+    add_recipe(types, 2, {5: 3})
+    plan = create_plan(user, 1, 1, use_inventory=False, blueprint_overrides={2: (2, 4)})
+    old_snapshot = plan.snapshot
+    component = plan.steps.get(item_type_id=2)
+    job = make_job(user, source, blueprint_type_id=102, product_type_id=2, status="ready")
+    allocate_job(user, job.pk, component.pk)
+    ManualStock.objects.create(
+        source=InventorySource.objects.create(user=user, kind="manual", name="Stock"),
+        item_type=types[2], facility=assigned_facility, quantity=2,
+    )
+    refreshed, _ = refresh_plan(
+        user, plan.pk, use_inventory=True, default_me=0, default_te=0,
+        blueprint_overrides={1: (1, 2), 2: (None, None)},
+    )
+    assert refreshed.snapshot != old_snapshot
+    job.refresh_from_db()
+    assert job.allocation.historical
+    undo_url = reverse("aa_industry_planner:undo_refresh", args=[plan.pk])
+    url = reverse("aa_industry_planner:plan", args=[plan.pk])
+    client.force_login(other_user)
+    assert client.post(undo_url).status_code == 404
+    client.force_login(user)
+    assert client.get(undo_url).status_code == 405
+    page = client.get(url)
+    assert b"Undo last refresh" in page.content
+    assert page.context["jobs_to_deliver"] == 1
+    assert client.post(undo_url, {"refresh": page.context["undo_refresh_token"]}).url == url
+
+    plan.refresh_from_db()
+    assert plan.snapshot == old_snapshot
+    assert (plan.use_inventory, plan.default_material_efficiency, plan.default_time_efficiency) == (
+        False, 10, 20,
+    )
+    assert plan.refreshed_at is None and plan.refresh_backup is None
+    assert list(plan.blueprint_overrides.values_list(
+        "item_type_id", "material_efficiency", "time_efficiency"
+    )) == [(2, 2, 4)]
+    job.refresh_from_db()
+    assert job.allocation.step_id == component.pk and not job.allocation.historical
+    assert sum(1 for entry in client.get(url).context["job_history"] if entry.job_id == job.pk) == 1
+    assert b"Undo last refresh" not in client.get(url).content
+
+
+def test_undo_uses_only_the_latest_refresh_and_preserves_jobs_reassigned_to_another_plan(
+    user, client, source, types, facility
+):
+    add_recipe(types, 1, {5: 1})
+    assignment = FacilityAssignment.objects.create(user=user, activity="manufacturing", service=facility)
+    plan = create_plan(user, 1, 2, use_inventory=False)
+    other = create_plan(user, 1, 2, use_inventory=False)
+    first, _ = refresh_plan(user, plan.pk, default_me=0)
+    job = make_job(user, source)
+    allocate_job(user, job.pk, plan.steps.get(item_type_id=1).pk)
+    assignment.service = another_service(facility)
+    assignment.save()
+    second, detached = refresh_plan(user, plan.pk, default_me=5)
+    assert detached == 1
+    assert job.allocation.step.plan_id == other.pk
+    client.force_login(user)
+    undo_url = reverse("aa_industry_planner:undo_refresh", args=[plan.pk])
+    client.post(undo_url, {"refresh": first.refreshed_at.isoformat()})
+    plan.refresh_from_db()
+    assert plan.default_material_efficiency == 5
+    response = client.post(undo_url, {"refresh": second.refreshed_at.isoformat()}, follow=True)
+    assert b"1 previous job link was unavailable." in response.content
+    plan.refresh_from_db()
+    assert plan.snapshot == first.snapshot and plan.refreshed_at == first.refreshed_at
+    assert plan.refresh_backup is None
+    job.refresh_from_db()
+    assert job.allocation.step.plan_id == other.pk
+
+
 def test_refresh_releases_incompatible_links_but_never_deletes_jobs(
     user, source, recipes, facility
 ):
@@ -370,7 +484,7 @@ def test_failed_refresh_preserves_the_previous_snapshot_and_settings(user, recip
     production.refresh_from_db()
     assert production.snapshot == old_snapshot
     assert production.default_material_efficiency == 10
-    assert production.refreshed_at is None
+    assert production.refreshed_at is None and production.refresh_backup is None
     assert production.blueprint_overrides.get().material_efficiency == 2
 
 

@@ -3,6 +3,7 @@ from decimal import Decimal
 
 from django.db import transaction
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 from eve_sde.models import BlueprintActivityProduct, ItemType
 
 from aa_industry_planner.engine import PlanningError, ProductionContext, Recipe, plan_targets
@@ -12,10 +13,11 @@ from aa_industry_planner.industry import (
 )
 from aa_industry_planner.models import (
     AdjustedPrice,
+    FacilityService,
+    IndustryJob,
     ItemPolicy,
     JobAllocation,
     PlanBlueprintOverride,
-    PlanStep,
     PlanTarget,
     ProductionPlan,
     SystemCostIndex,
@@ -23,8 +25,12 @@ from aa_industry_planner.models import (
 )
 
 from .costs import refresh_market_prices
-from .inventory import inventory_by_location
+from .inventory import authorized_sources, inventory_by_location
+from .jobs import compatible, reconcile_jobs
 from .locations import InventoryLocations
+
+PLAN_SETTINGS = ("default_material_efficiency", "default_time_efficiency", "use_inventory")
+STEP_FIELDS = ("position", "blueprint_type_id", "activity", "runs", "output_quantity", "service_id")
 
 
 class SDERecipes:
@@ -368,8 +374,6 @@ def create_plan_for_targets(
     save_blueprint_overrides(production, blueprint_overrides or {})
     write_steps(production, result, snapshot)
     if match_jobs:
-        from .jobs import reconcile_jobs
-
         reconcile_jobs(user)
     queue_source_refresh(user)
     return production
@@ -388,34 +392,93 @@ def save_blueprint_overrides(production, overrides):
 
 
 def write_steps(production, result, snapshot):
-    existing = {s.item_type_id: s for s in production.steps.all()}
-    produced = []
-    position = 0
+    rows = []
     for t in result.order:
         node = result.nodes[t]
         if not node.runs:
             continue
-        position += 1
-        produced.append(t)
-        fields = dict(
-            position=position,
-            blueprint_type_id=node.recipe.blueprint_id,
-            activity=node.recipe.activity,
-            runs=node.runs,
-            output_quantity=node.output,
-            service_id=node.context.service_id,
-            details=snapshot["nodes"][str(t)],
+        rows.append(
+            dict(
+                item_type_id=t,
+                position=len(rows) + 1,
+                blueprint_type_id=node.recipe.blueprint_id,
+                activity=node.recipe.activity,
+                runs=node.runs,
+                output_quantity=node.output,
+                service_id=node.context.service_id,
+                details=snapshot["nodes"][str(t)],
+            )
         )
-        if t in existing:
-            step = existing[t]
-            for key, value in fields.items():
-                setattr(step, key, value)
-            step.save(update_fields=list(fields))
+    save_plan_steps(production, rows)
+
+
+def save_plan_steps(production, rows):
+    existing = {step.item_type_id: step for step in production.steps.all()}
+    current = {}
+    for row in rows:
+        tid = row["item_type_id"]
+        fields = dict(row, historical=False)
+        if step := existing.get(tid):
+            for field, value in fields.items():
+                setattr(step, field, value)
+            step.save(update_fields=[*STEP_FIELDS, "details", "historical"])
         else:
-            PlanStep.objects.create(plan=production, item_type_id=t, **fields)
-    obsolete = production.steps.exclude(item_type_id__in=produced)
-    detached = JobAllocation.objects.filter(step__in=obsolete).count()
-    obsolete.delete()
+            step = production.steps.create(**fields)
+        current[tid] = step
+    production.steps.filter(historical=False).exclude(item_type_id__in=current).update(historical=True)
+    return current
+
+
+def plan_refresh_backup(production, overrides):
+    steps = list(
+        production.steps.filter(historical=False).values("item_type_id", *STEP_FIELDS, "details")
+    )
+    nodes = production.snapshot.get("nodes", {})
+    for row in steps:
+        # Avoid saving details twice when they match the plan snapshot.
+        if row["details"] == nodes.get(str(row["item_type_id"])):
+            del row["details"]
+    return dict(
+        snapshot=production.snapshot,
+        refreshed_at=production.refreshed_at.isoformat() if production.refreshed_at else None,
+        settings={field: getattr(production, field) for field in PLAN_SETTINGS},
+        overrides=overrides,
+        steps=steps,
+        links=list(
+            JobAllocation.objects.filter(step__plan=production, historical=False).values_list(
+                "job_id", "step__item_type_id", "quantity"
+            )
+        ),
+    )
+
+
+def reconcile_plan_links(production, preferred_jobs=()):
+    """Keep finished jobs attached when they stop contributing to current production."""
+    detached = 0
+    remaining = {}
+    allocations = (
+        JobAllocation.objects.filter(step__plan=production, historical=False)
+        .select_related("job", "step__plan", "step__service__facility")
+        .defer("step__plan__snapshot", "step__plan__refresh_backup")
+        .order_by("job__start_date", "job__job_id")
+    )
+    for allocation in sorted(allocations, key=lambda a: a.job_id not in preferred_jobs):
+        step = allocation.step
+        available = remaining.setdefault(step.pk, step.output_quantity)
+        if not available or not compatible(allocation.job, step):
+            if allocation.job.finished:
+                allocation.historical = True
+                allocation.save(update_fields=["historical"])
+            else:
+                allocation.delete()
+                detached += 1
+            continue
+        quantity = min(allocation.quantity, available)
+        if quantity != allocation.quantity:
+            allocation.quantity = quantity
+            allocation.save(update_fields=["quantity"])
+        remaining[step.pk] -= quantity
+    production.steps.filter(historical=True, allocations__isnull=True).delete()
     return detached
 
 
@@ -437,11 +500,11 @@ def refresh_plan(
     default_me = production.default_material_efficiency if default_me is None else default_me
     default_te = production.default_time_efficiency if default_te is None else default_te
     use_inventory = production.use_inventory if use_inventory is None else use_inventory
-    overrides = {
+    saved_overrides = {
         o.item_type_id: (o.material_efficiency, o.time_efficiency)
         for o in production.blueprint_overrides.all()
     }
-    overrides.update(blueprint_overrides or {})
+    overrides = saved_overrides | (blueprint_overrides or {})
     buy_item_ids = set(map(int, production.snapshot.get("purchase_choices", {})))
     if purchase_change is not None:
         item_id, buy = purchase_change
@@ -466,6 +529,7 @@ def refresh_plan(
     )
     if "market_prices" in production.snapshot:
         snapshot["market_prices"] = production.snapshot["market_prices"]
+    production.refresh_backup = plan_refresh_backup(production, saved_overrides)
     production.default_material_efficiency = default_me
     production.default_time_efficiency = default_te
     production.use_inventory = use_inventory
@@ -473,51 +537,89 @@ def refresh_plan(
     production.refreshed_at = timezone.now()
     production.save(
         update_fields=[
-            "default_material_efficiency",
-            "default_time_efficiency",
-            "use_inventory",
+            *PLAN_SETTINGS,
             "snapshot",
             "refreshed_at",
+            "refresh_backup",
         ]
     )
     save_blueprint_overrides(production, overrides)
-    detached = write_steps(production, result, snapshot)
-
-    from .jobs import compatible, reconcile_jobs
-
-    remaining = {}
-    for allocation in (
-        JobAllocation.objects.filter(step__plan=production)
-        .select_related("job", "step__plan", "step__service__facility")
-        .order_by("job__start_date", "job__job_id")
-    ):
-        step = allocation.step
-        available = remaining.setdefault(step.pk, step.output_quantity)
-        if not compatible(allocation.job, step) or not available:
-            allocation.delete()
-            detached += 1
-            continue
-        quantity = min(allocation.quantity, available)
-        if quantity != allocation.quantity:
-            allocation.quantity = quantity
-            allocation.save(update_fields=["quantity"])
-        remaining[step.pk] -= quantity
-
-    reconcile_jobs(user)
-    from .watches import evaluate_watches
-
-    evaluate_watches(user)
+    write_steps(production, result, snapshot)
+    detached = reconcile_plan_links(production)
+    update_plan_progress(user)
     queue_source_refresh(user)
     if purchase_change is None:
         transaction.on_commit(lambda: refresh_market_prices(production))
     return production, detached
 
 
+@transaction.atomic
+def undo_plan_refresh(user, plan_id, expected_refresh):
+    production = ProductionPlan.objects.select_for_update().get(
+        pk=plan_id, user=user, archived=False
+    )
+    backup = production.refresh_backup
+    if not backup:
+        raise PlanningError("There is no saved refresh to undo.")
+    if production.refreshed_at.isoformat() != expected_refresh:
+        raise PlanningError("The plan has changed. Review the latest calculation before undoing it.")
+
+    rows = backup["steps"]
+    overrides = {int(tid): values for tid, values in backup["overrides"].items()}
+    item_ids = {row["item_type_id"] for row in rows} | overrides.keys()
+    if ItemType.objects.filter(pk__in=item_ids).count() != len(item_ids):
+        raise PlanningError("An item in the previous calculation is missing from the SDE.")
+    links = {job_id: (tid, quantity) for job_id, tid, quantity in backup["links"]}
+    jobs = list(
+        IndustryJob.objects.select_for_update()
+        .filter(pk__in=links, user=user, source__in=authorized_sources(user), auto_link_disabled=False)
+        .order_by("pk")
+    )
+    allocations = dict(JobAllocation.objects.filter(job_id__in=links).values_list("job_id", "step_id"))
+    production.snapshot = backup["snapshot"]
+    production.refreshed_at = (
+        parse_datetime(backup["refreshed_at"]) if backup["refreshed_at"] else None
+    )
+    production.refresh_backup = None
+    for field, value in backup["settings"].items():
+        setattr(production, field, value)
+    production.save(update_fields=[*PLAN_SETTINGS, "snapshot", "refreshed_at", "refresh_backup"])
+    production.blueprint_overrides.exclude(item_type_id__in=overrides).delete()
+    save_blueprint_overrides(production, overrides)
+    nodes = production.snapshot.get("nodes", {})
+    services = FacilityService.objects.in_bulk(row["service_id"] for row in rows if row["service_id"])
+    for row in rows:
+        row.setdefault("details", nodes.get(str(row["item_type_id"]), {}))
+        if row["service_id"] not in services:
+            row["service_id"] = None
+    steps = save_plan_steps(production, rows)
+
+    restored = set()
+    for job in jobs:
+        tid, quantity = links[job.pk]
+        step = steps[tid]
+        if allocations.get(job.pk, step.pk) == step.pk and compatible(job, step):
+            JobAllocation.objects.update_or_create(
+                job=job, defaults=dict(step=step, quantity=quantity, historical=False)
+            )
+            restored.add(job.pk)
+    reconcile_plan_links(production, preferred_jobs=restored)
+    update_plan_progress(user)
+    return len(links) - JobAllocation.objects.filter(
+        job_id__in=restored, step__plan=production, historical=False
+    ).count()
+
+
+def update_plan_progress(user):
+    from .watches import evaluate_watches
+
+    reconcile_jobs(user)
+    evaluate_watches(user)
+
+
 def queue_source_refresh(user):
     # Recheck authorized accounts after saving a build, including jobs already running.
     from aa_industry_planner.tasks import refresh_source
-
-    from .inventory import authorized_sources
 
     source_ids = list(authorized_sources(user).exclude(kind="manual").values_list("pk", flat=True))
     transaction.on_commit(lambda: [refresh_source.delay(pk) for pk in source_ids])

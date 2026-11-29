@@ -1,0 +1,20 @@
+{% load industry %}
+<section id="job-history" class="mt-3">
+  <h3 class="h6">Completed job history</h3>
+  <div class="table-responsive">
+    <table class="table table-sm align-middle mb-0">
+      <thead><tr><th scope="col">Product</th><th scope="col">Job</th><th scope="col" class="number">Output</th><th scope="col">Finished</th><th scope="col">Status</th></tr></thead>
+      <tbody>
+        {% for allocation in job_history %}
+        <tr>
+          <th scope="row">{{ allocation.step.item_type.name }}<small>{{ allocation.job.activity_label }}</small></th>
+          <td>#{{ allocation.job.job_id|stringformat:'d' }}{% if allocation.historical %}<small>Earlier calculation</small>{% endif %}</td>
+          <td class="number">{{ allocation.actual_output|default:allocation.quantity|quantity }}</td>
+          <td>{{ allocation.job.end_date|date:'d M Y H:i' }}</td>
+          <td><span class="aip-state-badge" data-state="complete">{% if allocation.job.status == 'ready' %}Ready to deliver{% else %}Delivered{% endif %}</span></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>

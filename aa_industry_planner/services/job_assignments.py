@@ -13,12 +13,15 @@ from .jobs import compatible, job_outputs
 
 def annotate_assignments(user, jobs):
     steps = list(
-        PlanStep.objects.filter(plan__user=user, plan__archived=False)
+        PlanStep.objects.filter(plan__user=user, plan__archived=False, historical=False)
         .select_related("plan__item_type", "item_type", "service__facility")
+        .defer("plan__snapshot", "plan__refresh_backup")
         .order_by("-plan__created_at", "position")
     )
     totals = dict(
-        JobAllocation.objects.filter(step__in=steps, job__source__in=authorized_sources(user))
+        JobAllocation.objects.filter(
+            step__in=steps, job__source__in=authorized_sources(user), historical=False
+        )
         .exclude(job__status__in=["cancelled", "reverted"])
         .values("step_id")
         .annotate(total=Sum("quantity"))
@@ -39,14 +42,20 @@ def annotate_assignments(user, jobs):
         matching = [step for step in matching_product if compatible(job, step)]
         job.assignment_choices = []
         for step in matching:
-            credited_here = current.quantity if current and current.step_id == step.pk else 0
+            credited_here = (
+                current.quantity
+                if current and not current.historical and current.step_id == step.pk
+                else 0
+            )
             if outputs[job.pk] and (
                 step.output_quantity > totals.get(step.pk, 0) - credited_here or credited_here
             ):
                 job.assignment_choices.append(step)
         job.assignment_selected = (
             current.step_id
-            if current and any(s.pk == current.step_id for s in job.assignment_choices)
+            if current and not current.historical and any(
+                s.pk == current.step_id for s in job.assignment_choices
+            )
             else None
         )
         if current:
