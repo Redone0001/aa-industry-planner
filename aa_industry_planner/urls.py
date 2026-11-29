@@ -11,6 +11,7 @@ urlpatterns = [
     path("plans/archived/remove/", views.delete_archived_plans, name="delete_archived_plans"),
     path("plans/<int:pk>/", views.plan_detail, name="plan"),
     path("plans/<int:pk>/refresh/", views.refresh_plan, name="refresh_plan"),
+    path("plans/<int:pk>/buy-list/", views.plan_buy_list, name="plan_buy_list"),
     path("plans/<int:pk>/drilldown/", views.plan_drilldown_view, name="plan_drilldown"),
     path("plans/<int:pk>/remove/", views.delete_archived_plans, name="delete_archived_plan"),
     path("plans/<int:pk>/archive/", views.archive_plan, name="archive_plan"),

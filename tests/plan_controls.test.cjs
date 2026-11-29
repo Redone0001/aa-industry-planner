@@ -147,6 +147,133 @@ test('clipboard denial exposes exactly the requested text and preserves full-lis
   assert.equal(ui.textarea.value,'Isogen 1200000\nZydrine 2\nRobotics 8\nCadmium 15');
 });
 
+function liveBuyBrowser() {
+  const requests = [], copied = [], events = {}, windowEvents = {};
+  const status = {}, copyStatus = {}, textarea = {value: 'Raw input 20'};
+  const stocked = {dataset: {}, hidden: true};
+  let row, copy, filters, buttons, timer, responseDelay;
+  let server = 'Raw input 20', online = true;
+  const section = {
+    dataset: {buyListUrl: '/plan/1/buy-list/'},
+    querySelector: selector => ({
+      '[data-buy-list-content]': content,
+      '[data-buy-sync-status]': status,
+      '[data-copy-status]': copyStatus,
+      '[data-multibuy-text]': textarea,
+      '[data-buy-filter-empty]': empty,
+    })[selector],
+    querySelectorAll: selector => ({
+      '[data-buy-row]': row ? [row, stocked] : [stocked],
+      '[data-buy-line]': row ? [row] : [],
+      '[data-copy-multibuy]': [copy],
+    })[selector] || [],
+  };
+  const empty = {};
+  const content = {
+    contains: () => false,
+    set innerHTML(text) { render(text); },
+    querySelectorAll: selector => ({
+      '[data-buy-filter-controls]': [filters],
+      '[data-copy-multibuy]': [copy],
+    })[selector] || [],
+  };
+  const document = {
+    hidden: false,
+    querySelector: () => null,
+    addEventListener: (name, fn) => { events[name] = fn; },
+    querySelectorAll: selector => ({
+      '[data-buy-list-url]': [section],
+      '[data-buy-filter-controls]': [filters],
+      '[data-copy-multibuy]': [copy],
+    })[selector] || [],
+  };
+  function render(text) {
+    row = text ? {dataset: {buyLine: text}} : null;
+    stocked.hidden = true;
+    copy = {dataset: {copyMultibuy: ''}, closest: () => section,
+      addEventListener(name, fn) { this[name] = fn; }};
+    buttons = [filterButton('buyFilter', 'missing', true), filterButton('buyFilter', 'all')];
+    filters = {closest: () => section, querySelectorAll: () => buttons};
+  }
+  render(server);
+  runInNewContext(source, {
+    document,
+    window: {
+      setInterval(fn, delay) { timer = fn; assert.equal(delay, 30000); },
+      addEventListener(name, fn) { windowEvents[name] = fn; },
+    },
+    fetch: async (url, options) => {
+      requests.push({url, options});
+      const text = server;
+      const delay = responseDelay;
+      responseDelay = null;
+      if (delay) await delay;
+      if (!online) throw Error('offline');
+      if (options.headers['If-None-Match'] === text) return {status: 304};
+      return {ok: true, status: 200, headers: {get: () => text},
+        json: async () => ({html: text, multibuy: text})};
+    },
+    navigator: {clipboard: {writeText: async text => { copied.push(text); }}},
+  });
+  return {
+    requests, copied, status, copyStatus, textarea, stocked, document,
+    update(text) { server = text; },
+    disconnect() { online = false; },
+    delayNextResponse(promise) { responseDelay = promise; },
+    poll: () => timer(),
+    focus: () => windowEvents.focus(),
+    copy: () => copy.click(),
+    showAll: () => buttons[1].click(),
+  };
+}
+
+test('the open buy list refreshes while visible and preserves its selected filter', async () => {
+  const ui = liveBuyBrowser();
+  ui.showAll();
+  ui.update('Raw input 10');
+  await ui.poll();
+  assert.equal(ui.textarea.value, 'Raw input 10');
+  assert.equal(ui.stocked.hidden, false);
+  await ui.poll();
+  assert.equal(ui.requests[1].options.headers['If-None-Match'], 'Raw input 10');
+  ui.document.hidden = true;
+  ui.update('Raw input 4');
+  await ui.poll();
+  assert.equal(ui.requests.length, 2);
+  ui.document.hidden = false;
+  await ui.focus();
+  assert.equal(ui.textarea.value, 'Raw input 4');
+});
+
+test('live Copy buy all checks current shortages and withholds stale clipboard data', async () => {
+  const ui = liveBuyBrowser();
+  ui.update('Raw input 4');
+  await ui.copy();
+  assert.deepEqual(ui.copied, ['Raw input 4']);
+  ui.update('');
+  await ui.copy();
+  assert.equal(ui.copyStatus.textContent, 'No items to copy.');
+  assert.deepEqual(ui.copied, ['Raw input 4']);
+  ui.disconnect();
+  await ui.copy();
+  assert.match(ui.copyStatus.textContent, /Could not check the latest quantities/);
+  assert.equal(ui.status.hidden, false);
+  assert.deepEqual(ui.copied, ['Raw input 4']);
+});
+
+test('copy checks again when an older background refresh is still running', async () => {
+  const ui = liveBuyBrowser();
+  let unblock;
+  ui.delayNextResponse(new Promise(resolve => { unblock = resolve; }));
+  const poll = ui.poll();
+  ui.update('Raw input 4');
+  const copy = ui.copy();
+  unblock();
+  await Promise.all([poll, copy]);
+  assert.equal(ui.requests.length, 2);
+  assert.deepEqual(ui.copied, ['Raw input 4']);
+});
+
 test('name buttons copy exact names and select the name when clipboard access fails', async () => {
   const name = {textContent: 'Shared "A & B" Reaction Formula'};
   const button = {addEventListener(event, callback) { this[event] = callback; }};

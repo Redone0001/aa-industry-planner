@@ -68,19 +68,25 @@
     applyStepFilter();
     revealStep(location.hash);
   }
-  document.querySelectorAll("[data-buy-filter-controls]").forEach(controls => {
+  const buyFilters = new WeakMap();
+  const bindBuyFilters = controls => {
     const section = controls.closest("[data-buy-list]");
     const buttons = controls.querySelectorAll("[data-buy-filter]");
     const rows = [...section.querySelectorAll("[data-buy-row]")];
     const empty = section.querySelector("[data-buy-filter-empty]");
-    buttons.forEach(button => button.addEventListener("click", () => {
+    const select = button => {
       markActive(buttons, button);
+      buyFilters.set(section, button.dataset.buyFilter);
       const showAll = button.dataset.buyFilter === "all";
       rows.forEach(row => { row.hidden = !showAll && !row.dataset.buyLine; });
       empty.hidden = rows.some(row => !row.hidden);
-    }));
+    };
+    buttons.forEach(button => button.addEventListener("click", () => select(button)));
+    const previous = [...buttons].find(button => button.dataset.buyFilter === buyFilters.get(section));
+    if (previous) select(previous);
     controls.hidden = false;
-  });
+  };
+  document.querySelectorAll("[data-buy-filter-controls]").forEach(bindBuyFilters);
   const feeBoxes = [...document.querySelectorAll("[data-fee]")];
   const positionFee = box => {
     const trigger = box.querySelector("button");
@@ -110,6 +116,8 @@
   document.addEventListener("click", event => {
     document.querySelectorAll("[data-fee]").forEach(box => { if (!box.contains(event.target)) box.classList.add("is-fee-dismissed"); });
   });
+  const reviewSaves = new Set();
+  let reviewRevision = 0;
   document.addEventListener("change", async event => {
     const checkbox = event.target.closest('[data-checklist] input[name="checked"]');
     if (!checkbox) return;
@@ -121,18 +129,24 @@
     const body = new FormData(form);
     controls.forEach(input => { input.disabled = true; });
     feedback.textContent = "Saving…";
-    try {
-      const response = await fetch(form.action, {method: "POST", body, headers: {Accept: "application/json"}});
-      if (!response.ok) throw new Error("Save failed");
-      const data = await response.json();
-      controls.forEach(input => { input.checked = data.checked; });
-      document.querySelectorAll(`[data-review-item="${id}"]`).forEach(item => item.classList.toggle("is-reviewed", data.checked));
-      feedback.textContent = "Saved";
-      applyStepFilter();
-    } catch (_) {
-      controls.forEach(input => { input.checked = !checked; });
-      feedback.textContent = "Could not save. Try again.";
-    } finally { controls.forEach(input => { input.disabled = false; }); }
+    reviewRevision++;
+    const save = (async () => {
+      try {
+        const response = await fetch(form.action, {method: "POST", body, headers: {Accept: "application/json"}});
+        if (!response.ok) throw new Error("Save failed");
+        const data = await response.json();
+        controls.forEach(input => { input.checked = data.checked; });
+        document.querySelectorAll(`[data-review-item="${id}"]`).forEach(item => item.classList.toggle("is-reviewed", data.checked));
+        feedback.textContent = "Saved";
+        applyStepFilter();
+      } catch (_) {
+        controls.forEach(input => { input.checked = !checked; });
+        feedback.textContent = "Could not save. Try again.";
+      } finally { controls.forEach(input => { input.disabled = false; }); }
+    })();
+    reviewSaves.add(save);
+    await save;
+    reviewSaves.delete(save);
   });
   document.querySelectorAll('[data-checklist-save]').forEach(button => { button.hidden = true; });
   document.querySelectorAll('[data-checklist]').forEach(form => form.addEventListener("click", event => event.stopPropagation()));
@@ -165,25 +179,117 @@
       }
     });
   });
-  document.querySelectorAll('[data-copy-multibuy]').forEach(button => button.addEventListener("click", async () => {
+  const liveBuyLists = new WeakMap();
+  const copying = new WeakSet();
+  const buyCopyButton = (section, filter) => [...section.querySelectorAll('[data-copy-multibuy]')]
+    .find(button => button.dataset.copyMultibuy === filter);
+  const multibuyText = (section, filter, button) =>
+    button?.dataset.copyText ?? [...section.querySelectorAll('[data-buy-line]')].filter(row => {
+      if (filter === "unchecked") return !row.classList.contains("is-reviewed");
+      return !filter || row.dataset.buyCategory === filter;
+    }).map(row => row.dataset.buyLine).join("\n");
+  const copyMultibuy = async button => {
     const section = button.closest('[data-buy-list]');
     const textarea = section.querySelector('[data-multibuy-text]');
     const status = section.querySelector('[data-copy-status]');
     const filter = button.dataset.copyMultibuy;
-    const text = button.dataset.copyText ?? [...section.querySelectorAll('[data-buy-line]')].filter(row => {
-      if (filter === "unchecked") return !row.classList.contains("is-reviewed");
-      return !filter || row.dataset.buyCategory === filter;
-    }).map(row => row.dataset.buyLine).join("\n");
-    if (!text) { status.textContent = "No items to copy."; return; }
+    const refresh = liveBuyLists.get(section);
+    if (copying.has(section)) return;
+    copying.add(section);
     try {
-      await navigator.clipboard.writeText(text);
-      const count = text.split("\n").length;
-      status.textContent = `Copied ${count} item${count === 1 ? "" : "s"}. Paste into EVE Multibuy.`;
-    } catch (_) {
-      textarea.value = text;
-      textarea.closest('details').open = true;
-      textarea.focus(); textarea.select();
-      status.textContent = "Clipboard unavailable. Select and copy the multibuy text below.";
+      let deferredCopy;
+      let text;
+      if (refresh) {
+        status.textContent = "Checking latest quantities…";
+        const latest = refresh().then(ok => ok ? multibuyText(section, filter, buyCopyButton(section, filter)) : null);
+        if (typeof ClipboardItem === "function" && navigator.clipboard?.write) {
+          // Some browsers require clipboard access to begin in the click handler.
+          const data = latest.then(value => {
+            if (!value) throw new Error("No current items to copy");
+            return new Blob([value], {type: "text/plain"});
+          });
+          data.catch(() => {});
+          deferredCopy = (async () => navigator.clipboard.write([new ClipboardItem({"text/plain": data})]))();
+          deferredCopy.catch(() => {});
+        }
+        text = await latest;
+        if (text === null) { status.textContent = "Could not check the latest quantities. Try again."; return; }
+      } else {
+        text = multibuyText(section, filter, button);
+      }
+      if (!text) { status.textContent = "No items to copy."; return; }
+      try {
+        if (deferredCopy) await deferredCopy;
+        else await navigator.clipboard.writeText(text);
+        const count = text.split("\n").length;
+        status.textContent = `Copied ${count} item${count === 1 ? "" : "s"}. Paste into EVE Multibuy.`;
+      } catch (_) {
+        textarea.value = text;
+        textarea.closest('details').open = true;
+        textarea.focus(); textarea.select();
+        status.textContent = "Clipboard unavailable. Select and copy the multibuy text below.";
+      }
+    } finally {
+      copying.delete(section);
     }
-  }));
+  };
+  const bindMultibuy = button => button.addEventListener("click", () => copyMultibuy(button));
+  document.querySelectorAll('[data-copy-multibuy]').forEach(bindMultibuy);
+
+  document.querySelectorAll('[data-buy-list-url]').forEach(section => {
+    const content = section.querySelector('[data-buy-list-content]');
+    const status = section.querySelector('[data-buy-sync-status]');
+    const textarea = section.querySelector('[data-multibuy-text]');
+    let etag = "";
+    let inFlight;
+    const refresh = () => {
+      if (inFlight) return inFlight;
+      if (reviewSaves.size) return Promise.resolve(false);
+      const revision = reviewRevision;
+      const headers = {Accept: "application/json"};
+      if (etag) headers['If-None-Match'] = etag;
+      const options = {headers, cache: "no-store"};
+      if (typeof AbortSignal !== "undefined" && AbortSignal.timeout) options.signal = AbortSignal.timeout(10000);
+      inFlight = (async () => {
+        try {
+          const response = await fetch(section.dataset.buyListUrl, options);
+          if (reviewSaves.size || reviewRevision !== revision) return false;
+          if (response.status === 304) { status.hidden = true; return true; }
+          if (!response.ok) throw new Error("Refresh failed");
+          const data = await response.json();
+          if (reviewSaves.size || reviewRevision !== revision) return false;
+          const focused = document.activeElement;
+          const focusedControl = content.contains(focused) ? focused : null;
+          const focusMode = focusedControl?.dataset.copyMultibuy;
+          const focusFilter = focusedControl?.dataset.buyFilter;
+          const itemId = focusedControl?.closest('[data-checklist]')?.dataset.itemId;
+          content.innerHTML = data.html;
+          textarea.value = data.multibuy;
+          content.querySelectorAll('[data-buy-filter-controls]').forEach(bindBuyFilters);
+          content.querySelectorAll('[data-copy-multibuy]').forEach(bindMultibuy);
+          content.querySelectorAll('[data-checklist-save]').forEach(button => { button.hidden = true; });
+          if (focusMode !== undefined) buyCopyButton(section, focusMode)?.focus({preventScroll: true});
+          if (focusFilter) content.querySelector(`[data-buy-filter="${focusFilter}"]`)?.focus({preventScroll: true});
+          if (itemId) content.querySelector(`[data-checklist][data-item-id="${itemId}"] input`)?.focus({preventScroll: true});
+          etag = response.headers.get('ETag') || "";
+          status.hidden = true;
+          return true;
+        } catch (_) {
+          status.textContent = "Buy quantities could not be updated. Showing the last loaded list.";
+          status.hidden = false;
+          return false;
+        }
+      })().finally(() => { inFlight = null; });
+      return inFlight;
+    };
+    liveBuyLists.set(section, async () => {
+      await Promise.all(reviewSaves);
+      if (inFlight) await inFlight;
+      return refresh();
+    });
+    const poll = () => { if (!document.hidden) return refresh(); };
+    window.setInterval(poll, 30000);
+    window.addEventListener("focus", poll);
+    document.addEventListener("visibilitychange", poll);
+  });
 })();

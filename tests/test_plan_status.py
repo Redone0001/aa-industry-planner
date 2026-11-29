@@ -501,6 +501,47 @@ def test_buy_list_rechecks_assets_without_deducting_installed_inputs_twice(
     assert plan.refreshed_at is None and plan.snapshot["nodes"]["5"]["from_stock"] == 0
 
 
+def test_live_buy_list_reads_synced_jobs_and_stock_without_refreshing_the_plan(
+    user, other_user, source, types, client, assigned_facility
+):
+    add_recipe(types, 1, {5: 10})
+    plan = create_plan(user, 1, 2, default_me=0)
+    url = reverse("aa_industry_planner:plan_buy_list", args=[plan.pk])
+    client.force_login(other_user)
+    assert client.get(url).status_code == 404
+    client.force_login(user)
+    assert client.post(url).status_code == 405
+    detail = client.get(reverse("aa_industry_planner:plan", args=[plan.pk]))
+    assert f'data-buy-list-url="{url}"'.encode() in detail.content
+
+    initial = client.get(url)
+    assert initial.json()["multibuy"] == "Raw input 20"
+    assert 'data-buy-line="Raw input 20"' in initial.json()["html"]
+    assert "no-store" in initial["Cache-Control"]
+    assert client.get(url, HTTP_IF_NONE_MATCH=initial["ETag"]).status_code == 304
+
+    job = make_job(user, source, runs=1)
+    reconcile_jobs(user)
+    source.assets_modified_at = job.start_date + timezone.timedelta(seconds=1)
+    source.save(update_fields=["assets_modified_at"])
+    asset = Asset.objects.create(
+        source=source, item_id=42, type_id=5, location_id=assigned_facility.structure_id, quantity=6
+    )
+    updated = client.get(url, HTTP_IF_NONE_MATCH=initial["ETag"])
+    assert updated.status_code == 200 and updated["ETag"] != initial["ETag"]
+    assert updated.json()["multibuy"] == "Raw input 4"
+    assert 'data-buy-line="Raw input 4"' in updated.json()["html"]
+
+    asset.quantity = 10
+    asset.save(update_fields=["quantity"])
+    covered = client.get(url, HTTP_IF_NONE_MATCH=updated["ETag"])
+    assert covered.json()["multibuy"] == ""
+    assert "All input materials are covered" in covered.json()["html"]
+    assert client.get(url, HTTP_IF_NONE_MATCH=covered["ETag"]).status_code == 304
+    plan.refresh_from_db()
+    assert plan.refreshed_at is None and plan.snapshot["nodes"]["5"]["from_stock"] == 0
+
+
 def test_declaring_stock_after_installation_covers_the_remaining_batch(
     user, source, types, client, assigned_facility
 ):

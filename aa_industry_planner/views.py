@@ -1,5 +1,7 @@
+import json
 from collections import defaultdict
 from functools import wraps
+from hashlib import sha256
 from urllib.parse import urlencode
 
 from django.contrib import messages
@@ -10,10 +12,12 @@ from django.core.exceptions import PermissionDenied
 from django.core.paginator import Paginator
 from django.db import transaction
 from django.db.models import Prefetch
-from django.http import Http404, HttpResponseBadRequest, JsonResponse
+from django.http import Http404, HttpResponseBadRequest, HttpResponseNotModified, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
+from django.template.loader import render_to_string
 from django.urls import reverse
 from django.utils import timezone
+from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods, require_POST
 from eve_sde.models import ItemType
 
@@ -258,6 +262,117 @@ def plan_drilldown_view(request, pk):
     return page(request, "plan_drilldown", plan=production, drilldown=drilldown)
 
 
+def _plan_material_view(production, steps, transfer_names, sources, assets, asset_dates):
+    snapshot = production.snapshot
+    nodes = {
+        tid: visible_stock_details(node, transfer_names)
+        for tid, node in snapshot.get("nodes", {}).items()
+    }
+    display_snapshot = dict(snapshot, nodes=nodes)
+    buy_stock = (
+        plan_input_stock(
+            sources,
+            transfer_names,
+            assets,
+            [a for s in steps for a in s.allocations.all()],
+            asset_dates,
+            production.calculated_at,
+        )
+        if transfer_names and "inventory_locations" in snapshot and not production.archived
+        else None
+    )
+    remaining, step_inputs = plan_materials(
+        display_snapshot,
+        steps,
+        production.calculated_at,
+        buy_stock=buy_stock,
+        stock_names=transfer_names,
+    )
+    return display_snapshot, remaining, step_inputs
+
+
+@planner_access
+@require_http_methods(["GET"])
+@never_cache
+def plan_buy_list(request, pk):
+    """Read synced quantities without refreshing the plan or calling ESI."""
+    production = get_object_or_404(
+        ProductionPlan.objects.defer("refresh_backup"), pk=pk, user=request.user
+    )
+    snapshot = production.snapshot
+    steps = list(current_plan_steps().filter(plan=production))
+    transfer_names = (
+        InventoryLocations(request.user).transfer_names
+        if snapshot.get("stock_elsewhere_scoped") and snapshot.get("inventory_used")
+        else {}
+    )
+    job_sources = authorized_sources(request.user)
+    sources = job_sources.filter(include_in_planning=True)
+    asset_dates = asset_snapshot_dates(job_sources)
+    _, remaining, _ = _plan_material_view(
+        production,
+        steps,
+        transfer_names,
+        sources,
+        assets_at_locations(sources, transfer_names),
+        asset_dates,
+    )
+    checked = set(production.checklist.filter(checked=True).values_list("item_type_id", flat=True))
+    preferences = UserPreferences.objects.filter(user=request.user).first() or UserPreferences()
+    data = _buy_list_context(
+        remaining, checked, snapshot.get("purchase_choices", {}), preferences.gas_decompression_yield
+    )
+    # Rendered checklist tokens vary even when the list is unchanged.
+    signature = json.dumps(
+        (__version__, production.archived, production.use_inventory, data), sort_keys=True
+    )
+    etag = f'"{sha256(signature.encode()).hexdigest()}"'
+    if request.headers.get("If-None-Match") == etag:
+        response = HttpResponseNotModified()
+    else:
+        html = render_to_string(
+            "aa_industry_planner/plan_buy_list.html", dict(data, plan=production), request=request
+        )
+        response = JsonResponse({"html": html, "multibuy": data["multibuy"]})
+    response["ETag"] = etag
+    return response
+
+
+def _buy_list_context(remaining, checked, purchase_choices, gas_yield):
+    buy_inputs = plan_buy_inputs(remaining, checked, purchase_choices)
+    inputs = [row for row in buy_inputs if row["missing"]]
+    classifications = {
+        tid: (group, category)
+        for tid, group, category in ItemType.objects.filter(
+            pk__in=[row["type_id"] for row in inputs]
+        ).values_list("pk", "group_id", "group__category_id")
+    }
+    for row in inputs:
+        group, category = classifications.get(row["type_id"], (None, None))
+        # CCP SDE groups Mineral (18), Moon Materials (427), and Planetary
+        # Resources (1031). Category 43 contains the four commodity tiers.
+        row["category"] = (
+            "pi"
+            if category == 43 or group == 1031
+            else {
+                18: "minerals",
+                427: "moon-goo",
+            }.get(group, "")
+        )
+        row["multibuy_line"] = multibuy_line(row)
+    copy_categories = [("minerals", "Minerals"), ("pi", "PI"), ("moon-goo", "Moon goo")]
+    available_categories = {row["category"] for row in inputs}
+    return dict(
+        buy_inputs=buy_inputs,
+        inputs=inputs,
+        multibuy=multibuy_text(inputs),
+        gas_multibuy=gas_multibuy(inputs, gas_yield),
+        copy_categories=[
+            (key, label, key in available_categories) for key, label in copy_categories
+        ],
+    )
+
+
 def _plan_page(request, production, settings_form=None, blueprints_formset=None):
     reconcile_jobs(request.user)
     steps = list(current_plan_steps().filter(plan=production))
@@ -269,10 +384,6 @@ def _plan_page(request, production, settings_form=None, blueprints_formset=None)
     legacy_transfers = not scoped and any(
         node.get("stock_elsewhere") for node in snapshot.get("nodes", {}).values()
     )
-    nodes = {
-        tid: visible_stock_details(node, transfer_names)
-        for tid, node in snapshot.get("nodes", {}).items()
-    }
     step_map = {step.item_type_id: step for step in steps}
     checked = set(production.checklist.filter(checked=True).values_list("item_type_id", flat=True))
     services = set(
@@ -395,20 +506,8 @@ def _plan_page(request, production, settings_form=None, blueprints_formset=None)
         reaction_formulas=reaction_formulas,
     )
 
-    display_snapshot = dict(snapshot, nodes=nodes)
-    buy_stock = (
-        plan_input_stock(
-            sources, transfer_names, assets, allocations, asset_dates, production.calculated_at
-        )
-        if transfer_names and "inventory_locations" in snapshot and not production.archived
-        else None
-    )
-    remaining, step_inputs = plan_materials(
-        display_snapshot,
-        steps,
-        production.calculated_at,
-        buy_stock=buy_stock,
-        stock_names=transfer_names,
+    display_snapshot, remaining, step_inputs = _plan_material_view(
+        production, steps, transfer_names, sources, assets, asset_dates
     )
     annotate_steps(
         steps,
@@ -439,29 +538,9 @@ def _plan_page(request, production, settings_form=None, blueprints_formset=None)
         remaining=remaining,
     )
     purchase_choices = snapshot.get("purchase_choices", {})
-    buy_inputs = plan_buy_inputs(remaining, checked, purchase_choices)
-    inputs = [row for row in buy_inputs if row["missing"]]
-    classifications = {
-        tid: (group, category)
-        for tid, group, category in ItemType.objects.filter(
-            pk__in=[row["type_id"] for row in inputs]
-        ).values_list("pk", "group_id", "group__category_id")
-    }
-    for row in inputs:
-        group, category = classifications.get(row["type_id"], (None, None))
-        # CCP SDE groups Mineral (18), Moon Materials (427), and Planetary
-        # Resources (1031). Category 43 contains the four commodity tiers.
-        row["category"] = (
-            "pi"
-            if category == 43 or group == 1031
-            else {
-                18: "minerals",
-                427: "moon-goo",
-            }.get(group, "")
-        )
-        row["multibuy_line"] = multibuy_line(row)
-    copy_categories = [("minerals", "Minerals"), ("pi", "PI"), ("moon-goo", "Moon goo")]
-    available_categories = {row["category"] for row in inputs}
+    buy_context = _buy_list_context(
+        remaining, checked, purchase_choices, preferences.gas_decompression_yield
+    )
     graph_nodes = {n["id"]: n for n in dependency_graph["nodes"]}
     cost = plan_cost(snapshot)
     for step in steps:
@@ -498,13 +577,7 @@ def _plan_page(request, production, settings_form=None, blueprints_formset=None)
         legacy_inventory_scope=snapshot.get("inventory_used", True)
         and "inventory_locations" not in snapshot,
         legacy_transfers=legacy_transfers,
-        buy_inputs=buy_inputs,
-        inputs=inputs,
-        multibuy=multibuy_text(inputs),
-        gas_multibuy=gas_multibuy(inputs, preferences.gas_decompression_yield),
-        copy_categories=[
-            (key, label, key in available_categories) for key, label in copy_categories
-        ],
+        **buy_context,
         purchase_choices=sorted(purchase_choices.items(), key=lambda pair: pair[1].casefold()),
         covered_steps=sorted(
             (

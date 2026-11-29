@@ -1,0 +1,30 @@
+{% load industry %}
+  {% if buy_inputs %}
+    <div class="aip-actions aip-filter-actions mb-3" role="group" aria-label="Show buy or import items" data-buy-filter-controls hidden>
+      <button class="btn btn-outline-primary btn-sm active" type="button" data-buy-filter="missing" aria-pressed="true">Missing in inventory</button>
+      <button class="btn btn-outline-primary btn-sm" type="button" data-buy-filter="all" aria-pressed="false">All</button>
+    </div>
+  {% endif %}
+  <div class="aip-actions"><button class="btn aip-copy-buy btn-sm" type="button" data-copy-multibuy {% if not inputs %}disabled{% endif %}>Copy buy all</button><button class="btn btn-outline-warning btn-sm" type="button" data-copy-multibuy="unchecked" {% if not inputs %}disabled{% endif %}>Copy unchecked</button>
+  {% for key, label, available in copy_categories %}<button class="btn btn-outline-secondary btn-sm" type="button" data-copy-multibuy="{{ key }}" {% if not available %}disabled{% endif %}>Copy {{ label }}</button>{% endfor %}</div>
+  {% include 'aa_industry_planner/gas_multibuy.html' %}
+  {% if inputs and not plan.archived %}<p class="form-text">The list checks for synced updates while the plan is open. Refresh the plan to recalculate which production steps are needed.</p>{% endif %}
+  <div class="table-responsive">
+    <table class="table table-hover align-middle mb-0">
+      <thead><tr><th scope="col">Item</th><th scope="col" class="number">Remaining</th><th scope="col" class="number">Missing</th><th scope="col">Reminder</th></tr></thead>
+      <tbody>
+        {% for input in buy_inputs %}
+          <tr data-buy-row data-review-item="{{ input.type_id }}" {% if input.missing %}data-buy-line="{{ input.multibuy_line }}" data-buy-category="{{ input.category }}"{% else %}hidden{% endif %} {% if input.checked %}class="is-reviewed"{% endif %}>
+            <td>
+              {{ input.name }}{% if input.planned_purchase %}<small>Planned purchase</small>{% endif %}
+              {% for pile in input.stock_elsewhere %}<small><span class="aip-state-badge" data-state="elsewhere">Wrong location</span> {{ pile.quantity|quantity }} at {{ pile.name }}</small>{% endfor %}
+            </td>
+            <td class="number">{{ input.required|quantity }}</td>
+            <td class="number"><span class="aip-state-badge" data-state="{% if input.missing %}buy{% else %}stock{% endif %}">{{ input.missing|quantity }}</span></td>
+            <td>{% include 'aa_industry_planner/checklist.html' with item_id=input.type_id item_name=input.name checked=input.checked %}</td>
+          </tr>
+        {% endfor %}
+        <tr data-buy-filter-empty {% if inputs %}hidden{% endif %}><td colspan="4">All input materials are covered.</td></tr>
+      </tbody>
+    </table>
+  </div>
