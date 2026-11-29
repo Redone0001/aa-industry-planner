@@ -7,7 +7,7 @@ from django.utils import timezone
 
 from aa_industry_planner.models import Asset, InventorySource, ManualStock, UserPreferences
 from aa_industry_planner.services.jobs import reconcile_jobs, update_progress
-from aa_industry_planner.services.planning import create_plan, refresh_plan
+from aa_industry_planner.services.planning import create_plan, create_plan_for_targets, refresh_plan
 from aa_industry_planner.services.readiness import JobInputs, annotate_steps, multibuy_text
 from tests.conftest import add_recipe
 from tests.test_services import make_job
@@ -197,6 +197,38 @@ def test_finished_output_is_reserved_once_at_eligible_locations():
     assert first.state_label == "Ready to craft · deliver inputs"
 
 
+def test_running_output_is_shared_after_steps_that_can_start():
+    wrong_location = step(1, {"5": 8})
+    other_shortage = step(2, {"5": 8, "7": 1}, locations=(10, 20))
+    competing = step(3, {"5": 8, "6": 1}, locations=(10, 20))
+    first = step(4, {"5": 8}, locations=(10, 20))
+    second = step(7, {"5": 8}, locations=(10, 20))
+    ready = step(8, {"6": 1})
+    annotate_steps(
+        [wrong_location, other_shortage, competing, first, second, ready],
+        {6: {10: 1}},
+        job_inputs=JobInputs(running={5: {20: 8}}),
+    )
+    assert ready.state == "ready"
+    assert (first.state, first.state_label) == ("waiting", "Waiting for jobs")
+    assert all(row.state == "blocked" for row in (wrong_location, other_shortage, competing, second))
+
+
+def test_running_output_reserved_for_a_separate_target_is_not_available_to_its_parent(
+    user, source, types, assigned_facility, client
+):
+    add_recipe(types, 1, {2: 2})
+    add_recipe(types, 2, {5: 1})
+    production = create_plan_for_targets(user, {1: 1, 2: 2}, use_inventory=False, default_me=0)
+    job = make_job(user, source, blueprint_type_id=102, product_type_id=2, runs=2)
+    client.force_login(user)
+    url = reverse("aa_industry_planner:plan", args=[production.pk])
+    assert client.get(url).context["tree"]["item"]["state_label"] == "Missing inputs"
+    job.runs = 4
+    job.save(update_fields=["runs"])
+    assert client.get(url).context["tree"]["item"]["state_label"] == "Waiting for jobs"
+
+
 @pytest.mark.parametrize("corporation_job", [False, True])
 def test_downstream_readiness_uses_finished_output_and_inventory(
     user, source, types, assigned_facility, client, corporation_job
@@ -204,7 +236,7 @@ def test_downstream_readiness_uses_finished_output_and_inventory(
     add_recipe(types, 1, {2: 3, 5: 2})
     add_recipe(types, 2, {4: 1})
     production = create_plan(user, 1, 1, use_inventory=False, default_me=0)
-    job = make_job(user, source, blueprint_type_id=102, product_type_id=2, runs=2)
+    job = make_job(user, source, blueprint_type_id=102, product_type_id=2, runs=1)
     manual = InventorySource.objects.create(user=user, kind="manual", name="Stock")
     ManualStock.objects.create(
         source=manual, item_type=types[2], facility=assigned_facility, quantity=1
@@ -216,8 +248,21 @@ def test_downstream_readiness_uses_finished_output_and_inventory(
     raw_input = ManualStock.objects.create(
         source=manual, item_type=types[5], facility=assigned_facility, quantity=2
     )
-    assert client.get(plan_url).context["tree"]["item"]["state"] == "blocked"
+    assert client.get(plan_url).context["tree"]["item"]["state_label"] == "Missing inputs"
+    job.runs = 2
+    job.save(update_fields=["runs"])
+    waiting = client.get(plan_url)
+    assert waiting.context["tree"]["item"]["state_label"] == "Waiting for jobs"
+    graph = {node["id"]: node for node in waiting.context["dependency_graph"]["nodes"]}
+    assert graph[1]["state"] == "waiting" and graph[2]["state"] == "active"
+    assert b'data-state="waiting">Waiting for jobs</span>' in waiting.content
     assert not client.get(queue_url).context["ready"]
+
+    raw_input.quantity = 1
+    raw_input.save(update_fields=["quantity"])
+    assert client.get(plan_url).context["tree"]["item"]["state_label"] == "Missing inputs"
+    raw_input.quantity = 2
+    raw_input.save(update_fields=["quantity"])
 
     job.status = "ready"
     job.save(update_fields=["status"])

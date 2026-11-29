@@ -103,7 +103,7 @@ from .services.presentation import (
     visible_stock_details,
 )
 from .services.production_queue import production_queue as build_production_queue
-from .services.readiness import annotate_steps, finished_job_inputs, multibuy_line, multibuy_text
+from .services.readiness import annotate_steps, job_inputs_for_plan, multibuy_line, multibuy_text
 from .services.scheduling import estimate_schedule, target_production
 from .services.type_search import search_types
 from .services.watches import evaluate_watches, plan_replenishment, plannable_tasks
@@ -342,15 +342,6 @@ def _plan_page(request, production, settings_form=None, blueprints_formset=None)
         )
         for (tid, location), facility in reaction_sites.items()
     ]
-    annotate_steps(
-        steps,
-        stock_at_locations(sources, locations.names, assets),
-        checked,
-        available_services=services,
-        job_inputs=finished_job_inputs(
-            steps, asset_snapshot_dates(job_sources), locations.names, target_demand
-        ),
-    )
     allocations = [a for s in steps for a in s.allocations.all()]
     outputs = job_outputs([a.job for a in allocations])
     for allocation in allocations:
@@ -367,6 +358,20 @@ def _plan_page(request, production, settings_form=None, blueprints_formset=None)
 
     display_snapshot = dict(snapshot, nodes=nodes)
     remaining, step_inputs = plan_materials(display_snapshot, steps, production.calculated_at)
+    annotate_steps(
+        steps,
+        stock_at_locations(sources, locations.names, assets),
+        checked,
+        available_services=services,
+        job_inputs=job_inputs_for_plan(
+            steps, asset_snapshot_dates(job_sources), locations.names, target_demand
+        ),
+        materials_by_step={
+            int(tid): {int(item): amount for item, amount in row["materials"].items()}
+            for tid, row in remaining.items()
+            if row["pending_runs"]
+        },
+    )
     tree, dependency_graph = plan_views(
         display_snapshot,
         {

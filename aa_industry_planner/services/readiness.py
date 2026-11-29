@@ -1,4 +1,4 @@
-"""Location-aware readiness from inventory and finished job output."""
+"""Location-aware readiness from inventory and linked jobs."""
 
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
@@ -31,14 +31,15 @@ def remaining_materials(step):
 class JobInputs:
     awaiting_delivery: dict[int, Counter] = field(default_factory=lambda: defaultdict(Counter))
     delivered: dict[int, Counter] = field(default_factory=lambda: defaultdict(Counter))
+    running: dict[int, Counter] = field(default_factory=lambda: defaultdict(Counter))
 
 
-def finished_job_inputs(steps, asset_dates, location_ids, target_demand):
+def job_inputs_for_plan(steps, asset_dates, location_ids, target_demand):
     inputs = JobInputs()
     for step in steps:
         # Set aside output requested as a target before offering it to downstream steps.
         target = target_demand.get(step.item_type_id, 0)
-        for allocation in step.allocations.all():
+        for allocation in sorted(step.allocations.all(), key=lambda a: not a.job.finished):
             job = allocation.job
             if not allocation.quantity or job.source_id not in asset_dates:
                 continue
@@ -46,6 +47,8 @@ def finished_job_inputs(steps, asset_dates, location_ids, target_demand):
             asset_date = asset_dates.get(asset_source_id)
             if job.status == "ready":
                 supply = inputs.awaiting_delivery
+            elif job.status in {"active", "paused"}:
+                supply = inputs.running
             elif (
                 job.status == "delivered"
                 and job.completed_date
@@ -62,12 +65,15 @@ def finished_job_inputs(steps, asset_dates, location_ids, target_demand):
     return inputs
 
 
-def reserve_inputs(materials, destination, locations, stock, job_inputs):
+def reserve_inputs(materials, destination, locations, stock, job_inputs, *, include_running=False):
     """Reserve a whole set of inputs and report which ones need delivery or hauling."""
     locations = sorted(set(locations), key=lambda loc: (loc != destination, loc))
     supplies = (stock, job_inputs.delivered, job_inputs.awaiting_delivery)
+    pools = [(loc, supply) for loc in locations for supply in supplies]
+    if include_running:
+        pools.extend((loc, job_inputs.running) for loc in locations)
     if any(
-        sum(supply.get(tid, {}).get(loc, 0) for supply in supplies for loc in locations) < amount
+        sum(supply.get(tid, {}).get(loc, 0) for loc, supply in pools) < amount
         for tid, amount in materials.items()
     ):
         return None
@@ -75,53 +81,66 @@ def reserve_inputs(materials, destination, locations, stock, job_inputs):
     from_stock = Counter()
     needs_haul = needs_delivery = False
     for tid, amount in materials.items():
-        stock_piles, delivered_piles, delivery_piles = (supply.get(tid, {}) for supply in supplies)
-        for loc in locations:
-            on_hand = min(amount, stock_piles.get(loc, 0))
-            delivered = min(amount - on_hand, delivered_piles.get(loc, 0))
-            to_deliver = min(amount - on_hand - delivered, delivery_piles.get(loc, 0))
-            if on_hand:
-                stock_piles[loc] -= on_hand
-                from_stock[tid] += on_hand
-            if delivered:
-                delivered_piles[loc] -= delivered
-            if to_deliver:
-                delivery_piles[loc] -= to_deliver
-                needs_delivery = True
-            if on_hand or delivered or to_deliver:
-                amount -= on_hand + delivered + to_deliver
-                needs_haul |= loc != destination
+        for loc, supply in pools:
+            piles = supply.get(tid, {})
+            used = min(amount, piles.get(loc, 0))
+            if not used:
+                continue
+            piles[loc] -= used
+            amount -= used
+            if supply is stock:
+                from_stock[tid] += used
+            needs_delivery |= supply is job_inputs.awaiting_delivery
+            needs_haul |= loc != destination
+            if not amount:
+                break
     return from_stock, needs_haul, needs_delivery
 
 
-def annotate_steps(steps, stock, checked=(), available_services=None, *, job_inputs=None):
+def annotate_steps(
+    steps, stock, checked=(), available_services=None, *, job_inputs=None, materials_by_step=None
+):
     available = {int(t): dict(piles) for t, piles in stock.items()}
     job_inputs = job_inputs or JobInputs()
+    shortages = []
     for step in steps:
         context = step.details.get("context") or {}
         destination = context.get("structure_id")
         service_available = available_services is None or step.service_id in available_services
         step.needs_haul = False
+        step.checked = step.item_type_id in checked
         if step.progress == 100:
             step.state, step.state_label = "complete", "Completed"
         elif step.ongoing_quantity:
             step.state, step.state_label = "active", "Job active"
-        elif destination and service_available and (
-            reservation := reserve_inputs(
-                remaining_materials(step),
-                destination,
-                context.get("stock_location_ids", ()),
-                available,
-                job_inputs,
+        else:
+            step.state, step.state_label = "blocked", "Missing inputs"
+            if not destination or not service_available:
+                continue
+            materials = (
+                remaining_materials(step)
+                if materials_by_step is None
+                else materials_by_step.get(step.item_type_id)
             )
-        ) is not None:
+            if materials is None:
+                continue
+            locations = context.get("stock_location_ids", ())
+            reservation = reserve_inputs(materials, destination, locations, available, job_inputs)
+            if reservation is None:
+                shortages.append((step, materials, destination, locations))
+                continue
             step.state, step.state_label = "ready", "Ready to craft"
             _, step.needs_haul, needs_delivery = reservation
             if needs_delivery:
                 step.state_label += " · deliver inputs"
-        else:
-            step.state, step.state_label = "blocked", "Missing inputs"
-        step.checked = step.item_type_id in checked
+
+    # Reserve materials for steps that can start first, then share running output once.
+    if job_inputs.running:
+        for step, materials, destination, locations in shortages:
+            if reserve_inputs(
+                materials, destination, locations, available, job_inputs, include_running=True
+            ) is not None:
+                step.state, step.state_label = "waiting", "Waiting for jobs"
 
 
 def multibuy_line(row):

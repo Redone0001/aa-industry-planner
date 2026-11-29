@@ -14,7 +14,7 @@ from aa_industry_planner.models import Facility, FacilityService
 
 from .inventory import asset_snapshot_dates, authorized_sources, inventory_by_location
 from .locations import InventoryLocations
-from .readiness import finished_job_inputs, multibuy_line, reserve_inputs
+from .readiness import job_inputs_for_plan, multibuy_line, reserve_inputs
 from .scheduling import remaining_work, saved_targets, target_inventory, target_production
 
 
@@ -83,7 +83,7 @@ def production_queue(user, plans):
     for production in plans:
         steps = list(production.steps.all())
         target_demand = target_production(production.snapshot)
-        job_inputs = finished_job_inputs(steps, asset_dates, location_ids, target_demand)
+        job_inputs = job_inputs_for_plan(steps, asset_dates, location_ids, target_demand)
         work, _ = remaining_work(
             steps,
             target_demand=target_demand,

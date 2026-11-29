@@ -259,6 +259,7 @@ def plan_views(snapshot, steps, checked=(), *, remaining=None):
                 "active": "Job active",
                 "buy": "Buy / import",
                 "blocked": "Missing inputs",
+                "waiting": "Waiting for jobs",
                 "elsewhere": "Stock in wrong location",
                 "purchase": "Planned purchase",
                 "covered": "Covered by purchase",

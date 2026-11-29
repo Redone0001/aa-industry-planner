@@ -269,7 +269,7 @@
 .aip [data-state="ready"] { --aip-state: #2787dd; }
 .aip [data-state="active"] { --aip-state: #9867d7; }
 .aip [data-state="buy"] { --aip-state: #d99a20; }
-.aip [data-state="blocked"] { --aip-state: #87939e; }
+.aip [data-state="blocked"], .aip [data-state="waiting"] { --aip-state: #87939e; }
 .aip [data-state="elsewhere"] { --aip-state: #ffe000; }
 .aip [data-state="purchase"], .aip [data-state="covered"] { --aip-state: #21a5aa; }
 .aip .aip-copy-buy {
