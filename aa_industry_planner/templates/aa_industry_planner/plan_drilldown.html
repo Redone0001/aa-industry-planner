@@ -1,0 +1,93 @@
+{% extends 'aa_industry_planner/base.html' %}
+{% load industry %}
+{% block industry_content %}
+<div class="aip-section-heading">
+  <div>
+    <h2 class="h5">Full drill-down</h2>
+    {% if plan.name %}<p>{{ plan.name }}</p>{% endif %}
+    <p>{% include 'aa_industry_planner/plan_targets.html' %}</p>
+  </div>
+  <a class="btn btn-outline-primary" href="{% url 'aa_industry_planner:plan' plan.pk %}">Back to plan</a>
+</div>
+{% if calculation_error %}
+<p class="alert alert-warning">{{ calculation_error }}</p>
+{% else %}
+<section class="aip-panel card">
+  <h3 class="h5">Full production estimate</h3>
+  <p class="small">Estimates cover the entire build before stock and job progress. Step status reflects the saved plan. Covered steps are satisfied by stock or downstream work.</p>
+  <dl class="row mb-0">
+    <div class="col-12 col-md-4 mb-3">
+      <dt>Production steps</dt>
+      <dd class="mb-1 fs-5 fw-semibold">{{ drilldown.steps|length|quantity }}</dd>
+      <dd class="small mb-1">{{ drilldown.completed|quantity }} completed · {{ drilldown.covered|quantity }} covered · {{ drilldown.outstanding|quantity }} outstanding</dd>
+      <dd class="small mb-0">{{ drilldown.planned_jobs|quantity }} planned job{{ drilldown.planned_jobs|pluralize }} · {{ drilldown.planned_runs|quantity }} run{{ drilldown.planned_runs|pluralize }}</dd>
+    </div>
+    <div class="col-12 col-md-4 mb-3">
+      <dt>Estimated full-chain fees</dt>
+      <dd class="mb-1 fs-5 fw-semibold">{% include 'aa_industry_planner/cost_estimate.html' with estimate=drilldown.estimated_fee show_currency=True only %}</dd>
+      <dd class="small mb-1">CCP / NPC fees · {% include 'aa_industry_planner/cost_estimate.html' with estimate=drilldown.ccp_fee show_currency=True only %}</dd>
+      <dd class="small mb-0">Facility owner tax · {% include 'aa_industry_planner/cost_estimate.html' with estimate=drilldown.owner_fee show_currency=True only %}</dd>
+    </div>
+    <div class="col-12 col-md-4 mb-3">
+      <dt>Recorded installation fees</dt>
+      <dd class="mb-1 fs-5 fw-semibold">{% include 'aa_industry_planner/cost_estimate.html' with estimate=drilldown.recorded_fee show_currency=True only %}</dd>
+      <dd class="small mb-0">{{ drilldown.recorded_jobs|quantity }} linked job{{ drilldown.recorded_jobs|pluralize }}</dd>
+    </div>
+  </dl>
+</section>
+
+<section class="aip-panel card" aria-labelledby="drilldown-steps-title">
+  <h3 class="h5" id="drilldown-steps-title">Production steps</h3>
+  {% for step in drilldown.steps %}
+  <details class="aip-step" data-state="{{ step.state }}">
+    <summary class="aip-step-summary">
+      <span class="aip-step-number badge text-bg-secondary rounded-circle">{{ step.position }}</span>
+      <span class="aip-step-title">
+        <strong>{{ step.name }}</strong>
+        <span class="aip-step-runs">× {{ step.output|quantity }} · {{ step.runs|quantity }} run{{ step.runs|pluralize }} · {{ step.batch_total|quantity }} job{{ step.batch_total|pluralize }}</span>
+      </span>
+      <span class="aip-state-badge" data-state="{{ step.state }}">{{ step.state_label }}</span>
+      <span class="aip-fee text-nowrap">{{ step.estimated_fee|compact_isk }}</span>
+      <span class="aip-step-caret" aria-hidden="true">▸</span>
+    </summary>
+    <div class="aip-step-body">
+      <p id="step-{{ step.id }}">{{ step.activity }} · {{ step.facility }}</p>
+      <p><strong>{{ step.completed|quantity }}</strong> produced · <strong>{{ step.ongoing|quantity }}</strong> in jobs · <strong>{{ step.pending|quantity }}</strong> to start</p>
+      <p>Runs per job · {% for runs, count in step.batch_counts %}{{ runs|quantity }} run{{ runs|pluralize }} in {{ count|quantity }} job{{ count|pluralize }}{% if not forloop.last %}, {% endif %}{% endfor %}</p>
+      <dl class="row small">
+        <dt class="col-sm-5">Estimated full-step fees</dt><dd class="col-sm-7">{{ step.estimated_fee|exact_number }}{% if step.estimated_fee != None %} ISK{% endif %}</dd>
+        <dt class="col-sm-5">CCP / NPC fees</dt><dd class="col-sm-7">{{ step.ccp_fee|exact_number }}{% if step.ccp_fee != None %} ISK{% endif %}</dd>
+        <dt class="col-sm-5">Facility owner tax</dt><dd class="col-sm-7">{{ step.owner_fee|exact_number }}{% if step.owner_fee != None %} ISK{% endif %}</dd>
+        <dt class="col-sm-5">Recorded installation fees</dt><dd class="col-sm-7">{% include 'aa_industry_planner/cost_estimate.html' with estimate=step.recorded_fee show_currency=True only %}</dd>
+      </dl>
+      {% if step.inputs %}
+      <h4 class="h6">Materials for all planned runs</h4>
+      <div class="table-responsive">
+        <table class="table table-sm">
+          <thead><tr><th scope="col">Material</th><th scope="col" class="number">Units</th></tr></thead>
+          <tbody>
+            {% for input in step.inputs %}
+            <tr><td>{% if input.step %}<a href="#step-{{ input.id }}">{{ input.name }} · Step {{ input.step }}</a>{% else %}{{ input.name }}{% endif %}</td><td class="number">{{ input.quantity|quantity }}</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% endif %}
+      {% if step.jobs %}
+      <h4 class="h6">Linked jobs</h4>
+      {% include 'aa_industry_planner/drilldown_jobs.html' with jobs=step.jobs only %}
+      {% endif %}
+    </div>
+  </details>
+  {% empty %}
+  <p class="mb-0">There are no production steps for these targets and purchase choices.</p>
+  {% endfor %}
+</section>
+{% if drilldown.other_jobs %}
+<section class="aip-panel card">
+  <h3 class="h5">Linked jobs outside the current chain</h3>
+  {% include 'aa_industry_planner/drilldown_jobs.html' with jobs=drilldown.other_jobs show_product=True only %}
+</section>
+{% endif %}
+{% endif %}
+{% endblock %}

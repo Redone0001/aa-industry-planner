@@ -488,6 +488,7 @@ class ProductionPlan(models.Model):
     )
     refreshed_at = models.DateTimeField(null=True, blank=True)
     snapshot = models.JSONField(default=dict)
+    # Retain checkpoints written by v0.10.8 for existing installations.
     refresh_backup = models.JSONField(null=True, blank=True)
 
     class Meta:

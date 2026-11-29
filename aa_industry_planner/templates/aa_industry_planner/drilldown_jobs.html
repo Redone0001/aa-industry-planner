@@ -1,0 +1,17 @@
+{% load industry %}
+<div class="table-responsive">
+  <table class="table table-sm align-middle mb-0">
+    <thead><tr>{% if show_product %}<th scope="col">Product</th>{% endif %}<th scope="col">Job</th><th scope="col">Status</th><th scope="col" class="number">Output units</th><th scope="col" class="number">Installed fee</th></tr></thead>
+    <tbody>
+      {% for allocation in jobs %}
+      <tr>
+        {% if show_product %}<td>{{ allocation.step.item_type.name }}</td>{% endif %}
+        <th scope="row">#{{ allocation.job.job_id|stringformat:'d' }}{% if allocation.historical %}<small>Earlier calculation</small>{% endif %}</th>
+        <td>{% if allocation.job.status == 'ready' %}Ready to deliver{% else %}{{ allocation.job.status|capfirst }}{% endif %}</td>
+        <td class="number">{{ allocation.actual_output|quantity }}</td>
+        <td class="number">{{ allocation.job.cost|exact_number }}{% if allocation.job.cost != None %} ISK{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>

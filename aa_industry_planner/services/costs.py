@@ -88,12 +88,11 @@ def refresh_market_prices(production):
             fetched_at=timezone.now().isoformat(),
         )
     snapshot = dict(production.snapshot, market_prices=quotes)
-    # Ignore responses from calculations that were replaced or undone.
+    # A later calculation takes priority over a slower market request.
     ProductionPlan.objects.filter(
         pk=production.pk,
         refreshed_at=production.refreshed_at,
         archived=False,
-        refresh_backup__isnull=False,
     ).update(snapshot=snapshot)
 
 
@@ -169,7 +168,7 @@ def installation_fee_recipients(node):
     return total - owner, owner
 
 
-def _fee_estimate(fees):
+def fee_estimate(fees):
     known = [fee for fee in fees if fee is not None]
     return Estimate(sum(known, ZERO) if known or not fees else None, len(fees) - len(known))
 
@@ -218,11 +217,11 @@ def plan_cost(snapshot):
     }
     fees = {tid: node.get("estimated_job_cost") for tid, node in nodes.items() if node["runs"]}
     fees = {tid: Decimal(fee) if fee is not None else None for tid, fee in fees.items()}
-    fee_total = _fee_estimate(fees.values())
+    fee_total = fee_estimate(fees.values())
     missing_fees = fee_total.missing
     recipients = [installation_fee_recipients(nodes[tid]) for tid in fees]
-    ccp_fees = _fee_estimate([ccp for ccp, _ in recipients])
-    owner_fees = _fee_estimate([owner for _, owner in recipients])
+    ccp_fees = fee_estimate([ccp for ccp, _ in recipients])
+    owner_fees = fee_estimate([owner for _, owner in recipients])
     markets = {}
     step_values = {}
     missing_quotes = {}

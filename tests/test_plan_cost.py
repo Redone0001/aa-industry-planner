@@ -21,26 +21,24 @@ from aa_industry_planner.services.planning import (
     create_plan,
     create_plan_for_targets,
     refresh_plan,
-    undo_plan_refresh,
 )
 
 from .conftest import add_recipe
 
 
-def test_pending_quotes_cannot_replace_a_restored_snapshot(user, types, settings):
+def test_pending_quotes_cannot_replace_a_newer_snapshot(user, types, settings):
     settings.JANICE_API_KEY = "test-janice-key"
     add_recipe(types, 1, {5: 1})
     plan = create_plan(user, 1, 1, use_inventory=False)
     first, _ = refresh_plan(user, plan.pk)
     second, _ = refresh_plan(user, plan.pk, default_me=0)
-    undo_plan_refresh(user, plan.pk, second.refreshed_at.isoformat())
     with patch("aa_industry_planner.services.costs._janice_prices", return_value={
         "buy": {"5": "100"}, "sell": {"5": "120"},
     }) as fetch:
         refresh_market_prices(first)
         fetch.assert_called_once()
     plan.refresh_from_db()
-    assert plan.refreshed_at == first.refreshed_at and plan.snapshot == first.snapshot
+    assert plan.refreshed_at == second.refreshed_at and plan.snapshot == second.snapshot
 
 
 def test_production_fees_show_ccp_and_player_owner_shares(user, client, types, assigned_facility):

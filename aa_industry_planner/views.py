@@ -68,6 +68,7 @@ from .services.blueprints import (
 )
 from .services.capacity import capacity_status
 from .services.costs import plan_cost
+from .services.drilldown import plan_drilldown
 from .services.gas import gas_multibuy
 from .services.inventory import (
     asset_snapshot_dates,
@@ -92,7 +93,7 @@ from .services.locations import (
     lookup_storage_name,
     storage_choices,
 )
-from .services.planning import create_plan_for_targets, undo_plan_refresh
+from .services.planning import create_plan_for_targets
 from .services.planning import refresh_plan as refresh_production_plan
 from .services.presentation import (
     fee_presentation,
@@ -125,7 +126,7 @@ def page(request, template, **context):
 
 def user_plans(user):
     return (
-        ProductionPlan.objects.filter(user=user)
+        ProductionPlan.objects.filter(user=user).defer("refresh_backup")
         .select_related("item_type")
         .prefetch_related("additional_targets__item_type")
     )
@@ -194,7 +195,7 @@ def plans(request):
             return redirect("aa_industry_planner:plan", pk=production.pk)
         except PlanningError as exc:
             form.add_error(None, str(exc))
-    saved = user_plans(request.user).defer("snapshot", "refresh_backup")
+    saved = user_plans(request.user).defer("snapshot")
     return page(
         request,
         "plans",
@@ -217,7 +218,7 @@ def current_plan_steps():
 @planner_access
 def production_queue(request):
     plans = (
-        user_plans(request.user).filter(archived=False).defer("refresh_backup")
+        user_plans(request.user).filter(archived=False)
         .order_by("created_at", "pk")
     )
     if not plans.exists():
@@ -241,6 +242,19 @@ def production_queue(request):
 def plan_detail(request, pk):
     production = get_object_or_404(user_plans(request.user), pk=pk)
     return _plan_page(request, production)
+
+
+@planner_access
+@require_http_methods(["GET"])
+def plan_drilldown_view(request, pk):
+    production = get_object_or_404(user_plans(request.user), pk=pk)
+    reconcile_jobs(request.user)
+    steps = list(current_plan_steps().filter(plan=production))
+    try:
+        drilldown = plan_drilldown(request.user, production, steps)
+    except PlanningError as exc:
+        return page(request, "plan_drilldown", plan=production, calculation_error=str(exc))
+    return page(request, "plan_drilldown", plan=production, drilldown=drilldown)
 
 
 def _plan_page(request, production, settings_form=None, blueprints_formset=None):
@@ -459,7 +473,6 @@ def _plan_page(request, production, settings_form=None, blueprints_formset=None)
         plan=production,
         steps=steps,
         job_history=job_history,
-        undo_refresh_token=production.refreshed_at.isoformat() if production.refresh_backup else "",
         progress=plan_progress(steps),
         jobs_to_deliver=sum(a.quantity > 0 and a.job.status == "ready" for a in job_history),
         timing=timing,
@@ -542,23 +555,6 @@ def refresh_plan(request, pk):
             request,
             f"{detached} job link(s) no longer match this calculation and were released. The jobs remain in All jobs; no EVE jobs were cancelled.",
         )
-    return redirect("aa_industry_planner:plan", pk=pk)
-
-
-@planner_access
-@require_POST
-def undo_refresh(request, pk):
-    try:
-        skipped = undo_plan_refresh(request.user, pk, request.POST.get("refresh"))
-    except ProductionPlan.DoesNotExist as exc:
-        raise Http404 from exc
-    except PlanningError as exc:
-        messages.error(request, str(exc))
-    else:
-        messages.success(request, "The previous plan calculation was restored.")
-        if skipped:
-            links = "link was" if skipped == 1 else "links were"
-            messages.warning(request, f"{skipped} previous job {links} unavailable.")
     return redirect("aa_industry_planner:plan", pk=pk)
 
 

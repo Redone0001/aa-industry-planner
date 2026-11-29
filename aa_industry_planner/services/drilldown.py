@@ -1,0 +1,119 @@
+"""Full build estimates and actual job progress for a saved production plan."""
+
+from collections import Counter, defaultdict
+from decimal import Decimal
+
+from aa_industry_planner.models import Activity, JobAllocation
+
+from .costs import fee_estimate, installation_fee_recipients
+from .inventory import authorized_sources
+from .jobs import job_outputs
+from .planning import calculate_targets
+from .scheduling import remaining_work, stock_consumption_since, target_production
+
+
+def plan_drilldown(user, production, steps):
+    """Price the whole chain, then overlay the saved plan's current and historical work."""
+    saved = production.snapshot
+    _, full = calculate_targets(
+        user,
+        {item.pk: amount for item, amount in production.targets},
+        use_inventory=False,
+        default_me=production.default_material_efficiency,
+        default_te=production.default_time_efficiency,
+        blueprint_overrides={
+            row.item_type_id: (row.material_efficiency, row.time_efficiency)
+            for row in production.blueprint_overrides.all()
+        },
+        buy_item_ids=set(map(int, saved.get("purchase_choices", {}))),
+    )
+    work, _ = remaining_work(
+        steps,
+        target_demand=target_production(saved),
+        stock_consumption=stock_consumption_since(steps, production.calculated_at),
+    )
+    allocations = list(
+        JobAllocation.objects.filter(
+            step__plan=production,
+            job__source__in=authorized_sources(user),
+            job__status__in=["active", "paused", "ready", "delivered"],
+        )
+        .select_related("job", "step__item_type")
+        .defer("step__details")
+        .order_by("-job__start_date", "-job__job_id")
+    )
+    outputs = job_outputs([allocation.job for allocation in allocations])
+    jobs_by_step = defaultdict(list)
+    for allocation in allocations:
+        allocation.actual_output = outputs[allocation.job_id] or allocation.quantity
+        jobs_by_step[allocation.step.item_type_id].append(allocation)
+
+    nodes = full["nodes"]
+    order = [tid for tid in full["order"] if nodes[str(tid)]["runs"]]
+    positions = {tid: number for number, tid in enumerate(order, 1)}
+    rows = []
+    for tid, position in positions.items():
+        node = nodes[str(tid)]
+        jobs = jobs_by_step.pop(tid, [])
+        completed = sum(allocation.actual_output for allocation in jobs if allocation.job.finished)
+        current = work.get(tid)
+        pending = current.pending_runs if current else 0
+        ongoing = current.ongoing if current else 0
+        if ongoing:
+            state, label = "active", "In jobs"
+        elif pending:
+            state, label = "blocked", "To produce"
+        elif completed:
+            state, label = "complete", "Completed"
+        else:
+            state, label = "stock", "Covered"
+        ccp_fee, owner_fee = installation_fee_recipients(node)
+        estimated_fee = node.get("estimated_job_cost")
+        rows.append(
+            dict(
+                id=tid,
+                position=position,
+                name=node["name"],
+                activity=Activity(node["recipe"]["activity"]).label,
+                facility=node["context"]["facility"],
+                output=node["output"],
+                runs=node["runs"],
+                batch_counts=Counter(node["batches"]).items(),
+                batch_total=len(node["batches"]),
+                completed=completed,
+                ongoing=ongoing,
+                pending=pending * current.output_per_run if pending else 0,
+                state=state,
+                state_label=label,
+                estimated_fee=Decimal(estimated_fee) if estimated_fee is not None else None,
+                ccp_fee=ccp_fee,
+                owner_fee=owner_fee,
+                recorded_fee=fee_estimate([allocation.job.cost for allocation in jobs]),
+                jobs=jobs,
+                inputs=[
+                    dict(
+                        id=child,
+                        name=nodes[child]["name"],
+                        quantity=quantity,
+                        step=positions.get(int(child)),
+                    )
+                    for child, quantity in node["materials"].items()
+                ],
+            )
+        )
+
+    states = Counter(row["state"] for row in rows)
+    return dict(
+        steps=rows,
+        completed=states["complete"],
+        covered=states["stock"],
+        outstanding=states["active"] + states["blocked"],
+        planned_jobs=sum(row["batch_total"] for row in rows),
+        planned_runs=sum(row["runs"] for row in rows),
+        estimated_fee=fee_estimate([row["estimated_fee"] for row in rows]),
+        ccp_fee=fee_estimate([row["ccp_fee"] for row in rows]),
+        owner_fee=fee_estimate([row["owner_fee"] for row in rows]),
+        recorded_fee=fee_estimate([row.job.cost for row in allocations]),
+        recorded_jobs=len(allocations),
+        other_jobs=[job for jobs in jobs_by_step.values() for job in jobs],
+    )

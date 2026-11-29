@@ -27,13 +27,13 @@ The interface inherits the selected Alliance Auth theme (including Flatly, Darkl
 Requires Python 3.11+, Alliance Auth 5.6.x and its existing database, Redis, Celery worker and Beat infrastructure. Install from the public GitHub repository in the AA virtual environment:
 
 ```sh
-python -m pip install "aa-industry-planner @ git+https://github.com/Redone0001/aa-industry-planner.git@v0.10.8"
+python -m pip install "aa-industry-planner @ git+https://github.com/Redone0001/aa-industry-planner.git@v0.10.9"
 ```
 
 To include Discord Multiverse:
 
 ```sh
-python -m pip install "aa-industry-planner[discord] @ git+https://github.com/Redone0001/aa-industry-planner.git@v0.10.8"
+python -m pip install "aa-industry-planner[discord] @ git+https://github.com/Redone0001/aa-industry-planner.git@v0.10.9"
 ```
 
 The public HTTPS installation does not require GitHub authentication.
@@ -42,7 +42,7 @@ To upgrade an existing planner installation, activate the AA virtual environment
 
 ```sh
 python -m pip install --upgrade --no-deps \
-  "aa-industry-planner @ git+https://github.com/Redone0001/aa-industry-planner.git@v0.10.8"
+  "aa-industry-planner @ git+https://github.com/Redone0001/aa-industry-planner.git@v0.10.9"
 python manage.py migrate aa_industry_planner
 python manage.py collectstatic --noinput
 ```
@@ -53,7 +53,7 @@ Existing apps may require SDE 0.2.x. The planner supports that version and does 
 
 ```sh
 python -m pip install --upgrade \
-  "aa-industry-planner @ git+https://github.com/Redone0001/aa-industry-planner.git@v0.10.8" \
+  "aa-industry-planner @ git+https://github.com/Redone0001/aa-industry-planner.git@v0.10.9" \
   "django-eveonline-sde==0.2.0" \
   "django-esi==10.1.0" \
   "django-modeltranslation==0.19.17"
@@ -190,7 +190,7 @@ Production steps start as compact rows: **item × planned output · runs**, with
 
 **Completed job history** in the production sequence lists linked jobs that are ready to deliver or delivered, including jobs whose substeps no longer need production after a refresh. Rows marked **Earlier calculation** record what was produced. Current production quantities, costs and schedules use the latest calculation.
 
-**Undo last refresh** restores the previous plan calculation, blueprint settings, and available job links. It applies once to the latest recalculation, including blueprint changes and planned purchases. Inventory and job statuses continue to update from the current sources. The first recalculation after upgrading creates the first undo checkpoint.
+**Full drill-down** recalculates every production tier before inventory and job progress, using the plan's targets, blueprint settings and purchase choices. It shows the full step, job and run counts. Expand a step to see its material quantities, branch links, quantities produced or still to start, and installation fees. Completed steps use linked finished jobs. Covered steps need no further work because of stock or downstream progress in the saved plan. Estimated full-chain fees include the CCP / NPC and facility-owner amounts. Recorded fees come from linked jobs, including earlier calculations, and appear separately from the estimates.
 
 Hover or focus the installation estimate to see its saved calculation: EIV per run/total, full published system index, cost multiplier, facility tax, SCC, Alpha tax, rounded components and total. Clicking the fee focuses the breakdown without opening the step; Escape dismisses it. **Installation fee calculation inputs** inside the expanded step lists the exact adjusted prices, base quantities and grouped per-job calculations. Existing snapshots retain their saved fees and prompt for **Refresh plan** to capture the new audit trail.
 
