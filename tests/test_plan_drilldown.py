@@ -69,7 +69,8 @@ def test_full_drilldown_recalculates_stock_covered_and_finished_steps_with_fees(
     assert drilldown["ccp_fee"] == Estimate(322)
     assert drilldown["owner_fee"] == Estimate(46)
     assert drilldown["recorded_fee"] == Estimate(25)
-    assert b"368 ISK" in response.content and b"Earlier calculation" in response.content
+    assert drilldown["build_cost"]["buy"]["total"] == Estimate(368, 1)
+    assert b">368</span>" in response.content and b"Earlier calculation" in response.content
 
     # Estimates recalculate when opened, while paid fees and the saved plan stay separate.
     index.cost_index = Decimal(".2")
@@ -114,6 +115,56 @@ def test_drilldown_respects_purchase_choices_and_represents_unavailable_fees(use
     }
     assert drilldown["estimated_fee"] == Estimate(None, 1)
     assert drilldown["recorded_fee"] == Estimate(0)
+    assert drilldown["build_cost"]["buy"]["total"] == Estimate(None, 2)
+    assert drilldown["build_cost"]["sell"]["total"] == Estimate(Decimal("14.50"), 1)
+
+
+def test_drilldown_build_cost_counts_shared_production_once(
+    user, client, types, facility, assigned_facility
+):
+    add_recipe(types, 1, {2: 1, 3: 1})
+    add_recipe(types, 2, {4: 2})
+    add_recipe(types, 3, {4: 1})
+    add_recipe(types, 4, {5: 4}, quantity=2)
+    facility.facility_tax = Decimal(".02")
+    facility.save(update_fields=["facility_tax"])
+    SystemCostIndex.objects.create(
+        solar_system=assigned_facility.solar_system,
+        activity="manufacturing",
+        cost_index=Decimal(".1"),
+    )
+    for tid, amount in {2: 200, 3: 300, 4: 100, 5: 50}.items():
+        AdjustedPrice.objects.create(type_id=tid, adjusted_price=amount)
+    plan = create_plan(user, 1, 1, default_me=0)
+    plan.snapshot["market_prices"] = {
+        "buy_prices": {"2": "1000", "4": "900", "5": "60"},
+        "sell_prices": {"2": "2000", "4": "950", "5": "85"},
+    }
+    plan.save(update_fields=["snapshot"])
+    client.force_login(user)
+    url = reverse("aa_industry_planner:plan_drilldown", args=[plan.pk])
+    response = client.get(url)
+    drilldown = response.context["drilldown"]
+    shared = next(row for row in drilldown["steps"] if row["id"] == 4)
+    assert shared["output"] == 4 and shared["estimated_fee"] == 64
+    assert drilldown["estimated_fee"] == Estimate(192)
+    assert drilldown["build_cost"] == {
+        "buy": dict(materials=Estimate(480), total=Estimate(672)),
+        "sell": dict(materials=Estimate(680), total=Estimate(872)),
+    }
+    summary = response.content.split(b"Full production estimate", 1)[1].split(b"</section>", 1)[0]
+    assert b"Total build cost" in summary
+    assert b">672</span>" in summary and b">872</span>" in summary
+    assert b"Known subtotal" not in summary
+
+    purchase = reverse("aa_industry_planner:set_plan_purchase", args=[plan.pk, 2])
+    assert client.post(purchase, {"action": "buy"}).status_code == 302
+    bought = client.get(url).context["drilldown"]
+    assert bought["estimated_fee"] == Estimate(128)
+    assert bought["build_cost"] == {
+        "buy": dict(materials=Estimate(1240), total=Estimate(1368)),
+        "sell": dict(materials=Estimate(2340), total=Estimate(2468)),
+    }
 
 
 def test_refresh_prices_materials_on_stock_covered_branches(

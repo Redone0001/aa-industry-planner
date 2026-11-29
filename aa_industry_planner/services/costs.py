@@ -150,6 +150,11 @@ def market_value(quantities, prices):
     return Estimate(value if priced or not quantities else None, missing)
 
 
+def total_cost(inputs, fees):
+    known = [value for value in (inputs.value, fees.value) if value is not None]
+    return Estimate(sum(known, ZERO) if known else None, inputs.missing + fees.missing)
+
+
 def installation_fee_recipients(node):
     """Estimate the CCP/NPC and player-owner shares from the saved job calculation."""
     total = node.get("estimated_job_cost")
@@ -237,11 +242,10 @@ def plan_cost(snapshot):
     surplus_values = {}
     for side, prices in saved_market_prices(quotes).items():
         inputs = market_value(all_inputs, prices)
-        known = [value for value in (inputs.value, fee_total.value) if value is not None]
         markets[side] = dict(
             inputs=inputs,
             purchases=market_value(purchases, prices),
-            total=Estimate(sum(known, ZERO) if known else None, inputs.missing + missing_fees),
+            total=total_cost(inputs, fee_total),
         )
         surplus_values[side] = market_value(surplus_quantities, prices)
         for tid, row in surplus_rows.items():

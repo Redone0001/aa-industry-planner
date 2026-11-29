@@ -15,6 +15,36 @@
 <section class="aip-panel card">
   <h3 class="h5">Full production estimate</h3>
   <p class="small">Estimates cover the entire build before stock and job progress. Step status reflects the saved plan. Covered steps are satisfied by stock or downstream work.</p>
+  <div class="table-responsive mb-3">
+    <table class="table table-sm align-middle mb-0">
+      <thead><tr><th scope="col">Build cost (ISK)</th>{% for side in drilldown.build_cost %}<th scope="col" class="number text-nowrap">Jita {{ side }}</th>{% endfor %}</tr></thead>
+      <tbody>
+        <tr>
+          <th scope="row">Raw and purchased materials</th>
+          {% for market in drilldown.build_cost.values %}<td class="number">{% include 'aa_industry_planner/cost_estimate.html' with estimate=market.materials only %}</td>{% endfor %}
+        </tr>
+        <tr>
+          <th scope="row">Estimated installation fees</th>
+          {% for side in drilldown.build_cost %}<td class="number">{% include 'aa_industry_planner/cost_estimate.html' with estimate=drilldown.estimated_fee only %}</td>{% endfor %}
+        </tr>
+      </tbody>
+      <tfoot class="table-group-divider">
+        <tr class="fw-bold">
+          <th scope="row">Total build cost</th>
+          {% for market in drilldown.build_cost.values %}<td class="number">{% include 'aa_industry_planner/cost_estimate.html' with estimate=market.total only %}</td>{% endfor %}
+        </tr>
+      </tfoot>
+    </table>
+  </div>
+  <p class="form-text mb-2">Material prices use saved Janice Jita 4-4 quotes.{% if drilldown.prices_fetched_at %} Last fetched {{ drilldown.prices_fetched_at|date:'d M Y H:i T' }}.{% endif %}</p>
+  {% if drilldown.price_refresh_failed %}<p class="text-warning mb-2">Janice pricing could not be refreshed.{% if drilldown.prices_fetched_at %} Showing the last saved quotes.{% endif %}</p>{% endif %}
+  {% if drilldown.missing_material_prices %}
+    <p class="text-warning mb-2">Some material prices are unavailable.
+      {% if not drilldown.janice_configured %}Set JANICE_API_KEY in Alliance Auth settings to enable pricing.
+      {% elif plan.archived %}Restore and refresh the plan to update quotes.
+      {% else %}Use Refresh plan to update quotes.{% endif %}
+    </p>
+  {% endif %}
   <dl class="row mb-0">
     <div class="col-12 col-md-4 mb-3">
       <dt>Production steps</dt>
@@ -23,8 +53,7 @@
       <dd class="small mb-0">{{ drilldown.planned_jobs|quantity }} planned job{{ drilldown.planned_jobs|pluralize }} · {{ drilldown.planned_runs|quantity }} run{{ drilldown.planned_runs|pluralize }}</dd>
     </div>
     <div class="col-12 col-md-4 mb-3">
-      <dt>Estimated full-chain fees</dt>
-      <dd class="mb-1 fs-5 fw-semibold">{% include 'aa_industry_planner/cost_estimate.html' with estimate=drilldown.estimated_fee show_currency=True only %}</dd>
+      <dt>Estimated fee recipients</dt>
       <dd class="small mb-1">CCP / NPC fees · {% include 'aa_industry_planner/cost_estimate.html' with estimate=drilldown.ccp_fee show_currency=True only %}</dd>
       <dd class="small mb-0">Facility owner tax · {% include 'aa_industry_planner/cost_estimate.html' with estimate=drilldown.owner_fee show_currency=True only %}</dd>
     </div>
@@ -38,17 +67,6 @@
 
 <section class="aip-panel card" aria-labelledby="drilldown-steps-title">
   <h3 class="h5" id="drilldown-steps-title">Production steps</h3>
-  {% if drilldown.steps %}
-  <p class="form-text mb-2">Material prices use saved Janice Jita 4-4 quotes.{% if drilldown.prices_fetched_at %} Last fetched {{ drilldown.prices_fetched_at|date:'d M Y H:i T' }}.{% endif %}</p>
-  {% if drilldown.price_refresh_failed %}<p class="text-warning mb-2">Janice pricing could not be refreshed.{% if drilldown.prices_fetched_at %} Showing the last saved quotes.{% endif %}</p>{% endif %}
-  {% if drilldown.missing_material_prices %}
-    <p class="text-warning mb-2">Some material prices are unavailable.
-      {% if not drilldown.janice_configured %}Set JANICE_API_KEY in Alliance Auth settings to enable pricing.
-      {% elif plan.archived %}Restore and refresh the plan to update quotes.
-      {% else %}Use Refresh plan to update quotes.{% endif %}
-    </p>
-  {% endif %}
-  {% endif %}
   {% for step in drilldown.steps %}
   <details class="aip-step" data-state="{{ step.state }}">
     <summary class="aip-step-summary">

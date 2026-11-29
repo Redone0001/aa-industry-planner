@@ -8,7 +8,14 @@ from django.utils.dateparse import parse_datetime
 
 from aa_industry_planner.models import Activity, JobAllocation
 
-from .costs import fee_estimate, installation_fee_recipients, market_value, saved_market_prices
+from .costs import (
+    fee_estimate,
+    installation_fee_recipients,
+    market_value,
+    purchase_quantities,
+    saved_market_prices,
+    total_cost,
+)
 from .inventory import authorized_sources
 from .jobs import job_outputs
 from .planning import calculate_targets
@@ -120,6 +127,13 @@ def plan_drilldown(user, production, steps):
 
     states = Counter(row["state"] for row in rows)
     fetched_at = quotes.get("fetched_at")
+    estimated_fee = fee_estimate([row["estimated_fee"] for row in rows])
+    # This is the stock-free chain, so only raw inputs and purchases need market pricing.
+    purchases = purchase_quantities(nodes)
+    build_cost = {}
+    for side, prices in markets.items():
+        materials = market_value(purchases, prices)
+        build_cost[side] = dict(materials=materials, total=total_cost(materials, estimated_fee))
     return dict(
         steps=rows,
         completed=states["complete"],
@@ -127,7 +141,8 @@ def plan_drilldown(user, production, steps):
         outstanding=states["active"] + states["blocked"],
         planned_jobs=sum(row["batch_total"] for row in rows),
         planned_runs=sum(row["runs"] for row in rows),
-        estimated_fee=fee_estimate([row["estimated_fee"] for row in rows]),
+        build_cost=build_cost,
+        estimated_fee=estimated_fee,
         ccp_fee=fee_estimate([row["ccp_fee"] for row in rows]),
         owner_fee=fee_estimate([row["owner_fee"] for row in rows]),
         recorded_fee=fee_estimate([row.job.cost for row in allocations]),
@@ -136,7 +151,8 @@ def plan_drilldown(user, production, steps):
         prices_fetched_at=parse_datetime(fetched_at) if fetched_at else None,
         price_refresh_failed=quotes.get("refresh_failed", False),
         janice_configured=bool(getattr(settings, "JANICE_API_KEY", "")),
-        missing_material_prices=any(
-            estimate.missing for row in rows for estimate in row["input_totals"].values()
+        missing_material_prices=(
+            any(cost["materials"].missing for cost in build_cost.values())
+            or any(estimate.missing for row in rows for estimate in row["input_totals"].values())
         ),
     )
