@@ -68,12 +68,8 @@ def _janice_prices(api_key, type_ids):
 def refresh_market_prices(production):
     """Fetch quotes on explicit plan refresh, after the plan transaction commits."""
     api_key = getattr(settings, "JANICE_API_KEY", "")
-    nodes = production.snapshot["nodes"]
-    type_ids = set(purchase_quantities(nodes))
-    for tid, node in nodes.items():
-        if node["runs"]:
-            type_ids.add(tid)
-            type_ids.update(node["materials"])
+    # The snapshot retains recipe branches even when stock reduces their required runs to zero.
+    type_ids = production.snapshot["nodes"].keys()
     if not api_key or not type_ids:
         return
     previous = production.snapshot.get("market_prices", {})
@@ -94,6 +90,19 @@ def refresh_market_prices(production):
         refreshed_at=production.refreshed_at,
         archived=False,
     ).update(snapshot=snapshot)
+
+
+def saved_market_prices(quotes):
+    # v0.6.0 saved only the sell side under "prices".
+    return {
+        side: {
+            tid: Decimal(price)
+            for tid, price in quotes.get(
+                f"{side}_prices", quotes.get("prices", {}) if side == "sell" else {}
+            ).items()
+        }
+        for side in MARKET_SIDES
+    }
 
 
 def _production_inputs(snapshot, purchases):
@@ -134,7 +143,7 @@ def _production_inputs(snapshot, purchases):
     return all_inputs, steps
 
 
-def _market_value(quantities, prices):
+def market_value(quantities, prices):
     priced = quantities.keys() & prices.keys()
     missing = len(quantities) - len(priced)
     value = sum((prices[tid] * quantities[tid] for tid in priced), ZERO)
@@ -177,7 +186,7 @@ def _step_values(nodes, step_inputs, fees, prices):
     values = {}
     # Saved order lists inputs before the steps that consume them.
     for tid, (market, made) in step_inputs.items():
-        own_inputs = _market_value(market, prices)
+        own_inputs = market_value(market, prices)
         upstream = [
             (values[child]["cost"], units, nodes[child]["output"]) for child, units in made.items()
         ]
@@ -226,18 +235,15 @@ def plan_cost(snapshot):
     step_values = {}
     missing_quotes = {}
     surplus_values = {}
-    for side in MARKET_SIDES:
-        # v0.6.0 saved only the sell side under "prices".
-        saved = quotes.get(f"{side}_prices", quotes.get("prices", {}) if side == "sell" else {})
-        prices = {tid: Decimal(price) for tid, price in saved.items()}
-        inputs = _market_value(all_inputs, prices)
+    for side, prices in saved_market_prices(quotes).items():
+        inputs = market_value(all_inputs, prices)
         known = [value for value in (inputs.value, fee_total.value) if value is not None]
         markets[side] = dict(
             inputs=inputs,
-            purchases=_market_value(purchases, prices),
+            purchases=market_value(purchases, prices),
             total=Estimate(sum(known, ZERO) if known else None, inputs.missing + missing_fees),
         )
-        surplus_values[side] = _market_value(surplus_quantities, prices)
+        surplus_values[side] = market_value(surplus_quantities, prices)
         for tid, row in surplus_rows.items():
             row["markets"][side] = prices[tid] * row["quantity"] if tid in prices else None
         step_values[side] = _step_values(nodes, step_inputs, fees, prices)

@@ -3,9 +3,12 @@
 from collections import Counter, defaultdict
 from decimal import Decimal
 
+from django.conf import settings
+from django.utils.dateparse import parse_datetime
+
 from aa_industry_planner.models import Activity, JobAllocation
 
-from .costs import fee_estimate, installation_fee_recipients
+from .costs import fee_estimate, installation_fee_recipients, market_value, saved_market_prices
 from .inventory import authorized_sources
 from .jobs import job_outputs
 from .planning import calculate_targets
@@ -15,6 +18,8 @@ from .scheduling import remaining_work, stock_consumption_since, target_producti
 def plan_drilldown(user, production, steps):
     """Price the whole chain, then overlay the saved plan's current and historical work."""
     saved = production.snapshot
+    quotes = saved.get("market_prices", {})
+    markets = saved_market_prices(quotes)
     _, full = calculate_targets(
         user,
         {item.pk: amount for item, amount in production.targets},
@@ -96,13 +101,25 @@ def plan_drilldown(user, production, steps):
                         name=nodes[child]["name"],
                         quantity=quantity,
                         step=positions.get(int(child)),
+                        markets={
+                            side: dict(
+                                unit=prices.get(child),
+                                total=prices[child] * quantity if child in prices else None,
+                            )
+                            for side, prices in markets.items()
+                        },
                     )
                     for child, quantity in node["materials"].items()
                 ],
+                input_totals={
+                    side: market_value(node["materials"], prices)
+                    for side, prices in markets.items()
+                },
             )
         )
 
     states = Counter(row["state"] for row in rows)
+    fetched_at = quotes.get("fetched_at")
     return dict(
         steps=rows,
         completed=states["complete"],
@@ -116,4 +133,10 @@ def plan_drilldown(user, production, steps):
         recorded_fee=fee_estimate([row.job.cost for row in allocations]),
         recorded_jobs=len(allocations),
         other_jobs=[job for jobs in jobs_by_step.values() for job in jobs],
+        prices_fetched_at=parse_datetime(fetched_at) if fetched_at else None,
+        price_refresh_failed=quotes.get("refresh_failed", False),
+        janice_configured=bool(getattr(settings, "JANICE_API_KEY", "")),
+        missing_material_prices=any(
+            estimate.missing for row in rows for estimate in row["input_totals"].values()
+        ),
     )

@@ -1,4 +1,5 @@
 from decimal import Decimal
+from unittest.mock import patch
 
 from django.urls import reverse
 
@@ -96,11 +97,67 @@ def test_drilldown_respects_purchase_choices_and_represents_unavailable_fees(use
     client.force_login(user)
     purchase = reverse("aa_industry_planner:set_plan_purchase", args=[plan.pk, 2])
     assert client.post(purchase, {"action": "buy"}).status_code == 302
+    plan.refresh_from_db()
+    plan.snapshot["market_prices"] = {"prices": {"2": "7.25"}}
+    plan.save(update_fields=["snapshot"])
     drilldown = client.get(reverse("aa_industry_planner:plan_drilldown", args=[plan.pk])).context[
         "drilldown"
     ]
     (step,) = drilldown["steps"]
     assert step["id"] == 1
-    assert step["inputs"] == [dict(id="2", name="Component A", quantity=2, step=None)]
+    (material,) = step["inputs"]
+    assert material["name"] == "Component A" and material["quantity"] == 2
+    assert material["step"] is None
+    assert material["markets"] == {
+        "buy": {"unit": None, "total": None},
+        "sell": {"unit": Decimal("7.25"), "total": Decimal("14.50")},
+    }
     assert drilldown["estimated_fee"] == Estimate(None, 1)
     assert drilldown["recorded_fee"] == Estimate(0)
+
+
+def test_refresh_prices_materials_on_stock_covered_branches(
+    user, client, types, assigned_facility, settings, django_capture_on_commit_callbacks
+):
+    settings.JANICE_API_KEY = "test-janice-key"
+    add_recipe(types, 1, {2: 1})
+    add_recipe(types, 2, {4: 1, 5: 3})
+    stock = InventorySource.objects.create(user=user, kind="manual", name="Components on hand")
+    ManualStock.objects.create(
+        source=stock, item_type=types[2], facility=assigned_facility, quantity=1
+    )
+    plan = create_plan(user, 1, 1, default_me=0)
+    assert plan.snapshot["nodes"]["2"]["runs"] == plan.snapshot["nodes"]["5"]["required"] == 0
+    client.force_login(user)
+    drilldown = reverse("aa_industry_planner:plan_drilldown", args=[plan.pk])
+    refresh = reverse("aa_industry_planner:refresh_plan", args=[plan.pk])
+    with patch("aa_industry_planner.services.costs.requests.post") as post:
+        assert b"Some material prices are unavailable" in client.get(drilldown).content
+        post.assert_not_called()
+        post.return_value.status_code = 200
+        post.return_value.json.return_value = [
+            {"itemType": {"eid": 2}, "immediatePrices": {"buyPrice": 30, "sellPrice": 44}},
+            {"itemType": {"eid": 4}, "immediatePrices": {"buyPrice": 4}},
+            {"itemType": {"eid": 5}, "immediatePrices": {"buyPrice": "12.5", "sellPrice": "20.5"}},
+        ]
+        with django_capture_on_commit_callbacks(execute=True):
+            assert client.post(refresh).status_code == 302
+        assert post.call_args.kwargs["data"] == b"1\n2\n4\n5"
+        response = client.get(drilldown)
+        post.assert_called_once()
+
+    rows = {row["id"]: row for row in response.context["drilldown"]["steps"]}
+    covered = rows[2]
+    assert covered["state_label"] == "Covered"
+    materials = {row["id"]: row for row in covered["inputs"]}
+    assert materials["5"]["markets"] == {
+        "buy": {"unit": Decimal("12.5"), "total": Decimal("37.5")},
+        "sell": {"unit": Decimal("20.5"), "total": Decimal("61.5")},
+    }
+    assert covered["input_totals"] == {
+        "buy": Estimate(Decimal("41.5")),
+        "sell": Estimate(Decimal("61.5"), 1),
+    }
+    assert b"Jita buy (ISK)" in response.content and b"Jita sell (ISK)" in response.content
+    assert b"Step material value" in response.content and b"Known subtotal" in response.content
+    assert b">12.5</td>" in response.content and b">37.5</td>" in response.content

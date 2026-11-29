@@ -38,6 +38,17 @@
 
 <section class="aip-panel card" aria-labelledby="drilldown-steps-title">
   <h3 class="h5" id="drilldown-steps-title">Production steps</h3>
+  {% if drilldown.steps %}
+  <p class="form-text mb-2">Material prices use saved Janice Jita 4-4 quotes.{% if drilldown.prices_fetched_at %} Last fetched {{ drilldown.prices_fetched_at|date:'d M Y H:i T' }}.{% endif %}</p>
+  {% if drilldown.price_refresh_failed %}<p class="text-warning mb-2">Janice pricing could not be refreshed.{% if drilldown.prices_fetched_at %} Showing the last saved quotes.{% endif %}</p>{% endif %}
+  {% if drilldown.missing_material_prices %}
+    <p class="text-warning mb-2">Some material prices are unavailable.
+      {% if not drilldown.janice_configured %}Set JANICE_API_KEY in Alliance Auth settings to enable pricing.
+      {% elif plan.archived %}Restore and refresh the plan to update quotes.
+      {% else %}Use Refresh plan to update quotes.{% endif %}
+    </p>
+  {% endif %}
+  {% endif %}
   {% for step in drilldown.steps %}
   <details class="aip-step" data-state="{{ step.state }}">
     <summary class="aip-step-summary">
@@ -64,12 +75,27 @@
       <h4 class="h6">Materials for all planned runs</h4>
       <div class="table-responsive">
         <table class="table table-sm">
-          <thead><tr><th scope="col">Material</th><th scope="col" class="number">Units</th></tr></thead>
+          <colgroup span="2"></colgroup>
+          {% for side in step.input_totals %}<colgroup span="2"></colgroup>{% endfor %}
+          <thead>
+            <tr><th scope="col" rowspan="2">Material</th><th scope="col" rowspan="2" class="number">Units</th>{% for side in step.input_totals %}<th scope="colgroup" colspan="2" class="text-center text-nowrap">Jita {{ side }} (ISK)</th>{% endfor %}</tr>
+            <tr>{% for side in step.input_totals %}<th scope="col" class="number text-nowrap">Unit price</th><th scope="col" class="number">Total</th>{% endfor %}</tr>
+          </thead>
           <tbody>
             {% for input in step.inputs %}
-            <tr><td>{% if input.step %}<a href="#step-{{ input.id }}">{{ input.name }} · Step {{ input.step }}</a>{% else %}{{ input.name }}{% endif %}</td><td class="number">{{ input.quantity|quantity }}</td></tr>
+            <tr>
+              <th scope="row" class="fw-normal">{% if input.step %}<a href="#step-{{ input.id }}">{{ input.name }} · Step {{ input.step }}</a>{% else %}{{ input.name }}{% endif %}</th>
+              <td class="number">{{ input.quantity|quantity }}</td>
+              {% for price in input.markets.values %}
+                <td class="number text-nowrap">{{ price.unit|exact_number }}</td>
+                <td class="number text-nowrap">{{ price.total|exact_number }}</td>
+              {% endfor %}
+            </tr>
             {% endfor %}
           </tbody>
+          <tfoot class="table-group-divider">
+            <tr><th scope="row" colspan="2">Step material value</th>{% for estimate in step.input_totals.values %}<td colspan="2" class="number fw-semibold">{% include 'aa_industry_planner/cost_estimate.html' with estimate=estimate only %}</td>{% endfor %}</tr>
+          </tfoot>
         </table>
       </div>
       {% endif %}
