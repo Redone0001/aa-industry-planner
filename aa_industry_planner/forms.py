@@ -4,6 +4,7 @@ from eve_sde.models import ItemType
 
 from .industry import bonus_family_choices, family_activity
 from .models import (
+    MAX_BLUEPRINT_RUNS_PER_JOB,
     ActivityStorageLocation,
     Facility,
     FacilityAssignment,
@@ -120,6 +121,9 @@ class BlueprintRowForm(StyledFormMixin, forms.Form):
     time_efficiency = forms.IntegerField(
         label="TE override (%)", min_value=0, max_value=20, required=False
     )
+    max_runs_per_job = forms.IntegerField(
+        label="Max runs per job", min_value=1, max_value=MAX_BLUEPRINT_RUNS_PER_JOB, required=False
+    )
 
 
 class BaseBlueprintFormSet(forms.BaseFormSet):
@@ -158,6 +162,7 @@ def blueprint_rows(production):
                 "name": node.get("name", str(tid)),
                 "material_efficiency": override.material_efficiency if override else None,
                 "time_efficiency": override.time_efficiency if override else None,
+                "max_runs_per_job": override.max_runs_per_job if override else None,
                 "effective_me": context.get("me", production.default_material_efficiency),
                 "effective_te": context.get("te", production.default_time_efficiency),
             }

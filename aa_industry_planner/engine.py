@@ -47,6 +47,7 @@ class ProductionContext:
     bonus_source: str = "Unassigned facility"
     facility_fit: dict | None = None
     stock_location_ids: tuple[int, ...] = ()
+    max_runs_per_job: int | None = None
 
 
 @dataclass(frozen=True)
@@ -332,7 +333,7 @@ def plan_targets(
                 else max(1, ctx.reaction_runs)
             )
         else:
-            batch = node.runs
+            batch = ctx.max_runs_per_job or node.runs
         # Respect the SDE production limit and EVE's 30-day installation limit.
         limit = min(max(1, recipe.max_runs), max(1, int(D(30 * 86400) / per_run)))
         batch = min(batch, limit)

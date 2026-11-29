@@ -52,6 +52,8 @@ def blueprint_payload(production, *, me=10, te=20, overrides=None, inventory=Fal
         data[f"blueprints-{index}-item_type_id"] = row["item_type_id"]
         data[f"blueprints-{index}-material_efficiency"] = "" if values[0] is None else values[0]
         data[f"blueprints-{index}-time_efficiency"] = "" if values[1] is None else values[1]
+        if len(values) == 3:
+            data[f"blueprints-{index}-max_runs_per_job"] = "" if values[2] is None else values[2]
     return data
 
 
@@ -437,8 +439,50 @@ def test_apply_blueprint_settings_accepts_zero_and_blank_inheritance(user, clien
     assert production.snapshot["nodes"]["2"]["context"]["me"] == 6
 
 
+def test_blueprint_run_cap_is_saved_used_in_drilldown_and_clearable(user, client, types):
+    add_recipe(types, 1, {2: 3})
+    add_recipe(types, 2, {3: 1})
+    production = create_plan(user, 1, 5, use_inventory=False)
+    client.force_login(user)
+    url = reverse("aa_industry_planner:refresh_plan", args=[production.pk])
+
+    response = client.post(url, blueprint_payload(production, overrides={1: (None, 0, 3)}))
+    assert response.status_code == 302
+    production.refresh_from_db()
+    assert production.blueprint_overrides.get(item_type_id=1).max_runs_per_job == 3
+    assert production.steps.get(item_type_id=1).details["batches"] == [3, 2]
+    assert production.steps.get(item_type_id=2).details["batches"] == [15]
+
+    response = client.get(reverse("aa_industry_planner:plan_drilldown", args=[production.pk]))
+    rows = {row["id"]: row for row in response.context["drilldown"]["steps"]}
+    assert dict(rows[1]["batch_counts"]) == {3: 1, 2: 1}
+    assert dict(rows[2]["batch_counts"]) == {15: 1}
+
+    assert client.post(url).status_code == 302
+    # An older ME/TE-only submission leaves the separate cap in place.
+    response = client.post(url, blueprint_payload(production, overrides={1: (None, 0)}))
+    assert response.status_code == 302
+    production.refresh_from_db()
+    assert production.steps.get(item_type_id=1).details["batches"] == [3, 2]
+
+    response = client.post(url, blueprint_payload(production, overrides={1: (None, 0, None)}))
+    assert response.status_code == 302
+    override = production.blueprint_overrides.get(item_type_id=1)
+    assert override.max_runs_per_job is None and override.time_efficiency == 0
+    assert production.steps.get(item_type_id=1).details["batches"] == [5]
+    assert production.steps.get(item_type_id=2).details["batches"] == [14]
+
+
 @pytest.mark.parametrize(
-    "problem", ["out_of_range", "foreign_item", "missing_row", "duplicate_row"]
+    "problem",
+    [
+        "out_of_range",
+        "zero_run_cap",
+        "fractional_run_cap",
+        "foreign_item",
+        "missing_row",
+        "duplicate_row",
+    ],
 )
 def test_invalid_blueprint_edits_cannot_change_a_plan(user, client, recipes, problem):
     production = create_plan(user, 1, 10, use_inventory=False)
@@ -446,6 +490,10 @@ def test_invalid_blueprint_edits_cannot_change_a_plan(user, client, recipes, pro
     data = blueprint_payload(production)
     if problem == "out_of_range":
         data["blueprints-0-material_efficiency"] = 11
+    elif problem == "zero_run_cap":
+        data["blueprints-0-max_runs_per_job"] = 0
+    elif problem == "fractional_run_cap":
+        data["blueprints-0-max_runs_per_job"] = 2.5
     elif problem == "foreign_item":
         data["blueprints-0-item_type_id"] = 5
     elif problem == "missing_row":

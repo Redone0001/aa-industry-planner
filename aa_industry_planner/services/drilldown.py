@@ -18,7 +18,7 @@ from .costs import (
 )
 from .inventory import authorized_sources
 from .jobs import job_outputs
-from .planning import calculate_targets
+from .planning import calculate_targets, saved_blueprint_overrides
 from .scheduling import remaining_work, stock_consumption_since, target_production
 
 
@@ -33,10 +33,7 @@ def plan_drilldown(user, production, steps):
         use_inventory=False,
         default_me=production.default_material_efficiency,
         default_te=production.default_time_efficiency,
-        blueprint_overrides={
-            row.item_type_id: (row.material_efficiency, row.time_efficiency)
-            for row in production.blueprint_overrides.all()
-        },
+        blueprint_overrides=saved_blueprint_overrides(production),
         buy_item_ids=set(map(int, saved.get("purchase_choices", {}))),
     )
     work, _ = remaining_work(

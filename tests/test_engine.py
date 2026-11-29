@@ -59,7 +59,7 @@ def test_material_rounding_and_minimum_per_run():
 
 def test_reaction_duration_controls_batches_and_does_not_use_blueprint_me():
     recipe = Recipe(1, 101, "reaction", 10, 3600, {2: 100})
-    ctx = ProductionContext(reaction_runs=100, reaction_hours=4, me=10, te=20)
+    ctx = ProductionContext(reaction_runs=100, reaction_hours=4, me=10, te=20, max_runs_per_job=1)
     node = plan(1, 50, lambda t: recipe if t == 1 else None, lambda *args: ctx).nodes[1]
     assert node.batches == [4, 1]
     assert node.output == 50
@@ -73,6 +73,25 @@ def test_batch_rounding_happens_per_job():
     node = plan(1, 2, lambda t: recipe if t == 1 else None, lambda *args: ctx).nodes[1]
     assert node.batches == [1, 1]
     assert node.materials[2] == 6
+
+
+def test_manufacturing_run_cap_recalculates_materials_and_fees_per_job():
+    recipe = Recipe(1, 101, "manufacturing", 1, 60, {2: 3})
+    ctx = ProductionContext(service_id=1, index=D("0.1"), me=10, max_runs_per_job=3)
+    node = plan(1, 6, {1: recipe}.get, lambda *args: ctx, stock={1: 1}, prices={2: D(1)}).nodes[1]
+    assert node.batches == [3, 2]
+    assert node.runs == node.output == 5
+    assert node.materials[2] == 15
+    assert node.estimated_seconds == 300
+    assert node.estimated_job_cost == 0  # Each batch's system and tax charges round down.
+
+
+@pytest.mark.parametrize("max_runs,seconds", [(2, 60), (100, 15 * 86400)])
+def test_manufacturing_run_cap_respects_recipe_and_duration_limits(max_runs, seconds):
+    recipe = Recipe(1, 101, "manufacturing", 1, seconds, {2: 1}, max_runs=max_runs)
+    ctx = ProductionContext(max_runs_per_job=3)
+    node = plan(1, 5, {1: recipe}.get, lambda *args: ctx).nodes[1]
+    assert node.batches == [2, 2, 1]
 
 
 def test_installation_fee_uses_unmodified_materials_and_eiv_taxes():

@@ -12,6 +12,7 @@ from .industry import BONUS_SCOPE_OFFSET, bonus_family_choices, family_activity
 USER = settings.AUTH_USER_MODEL
 TYPE = "eve_sde.ItemType"
 ONE = Decimal("1")
+MAX_BLUEPRINT_RUNS_PER_JOB = 2_147_483_647
 
 
 class Activity(models.TextChoices):
@@ -536,6 +537,11 @@ class PlanBlueprintOverride(models.Model):
     )
     time_efficiency = models.PositiveSmallIntegerField(
         null=True, blank=True, validators=[MaxValueValidator(20)]
+    )
+    max_runs_per_job = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(1), MaxValueValidator(MAX_BLUEPRINT_RUNS_PER_JOB)],
     )
 
     class Meta:

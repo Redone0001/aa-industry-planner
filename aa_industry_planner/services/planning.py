@@ -11,6 +11,7 @@ from aa_industry_planner.industry import (
     catalog,
 )
 from aa_industry_planner.models import (
+    MAX_BLUEPRINT_RUNS_PER_JOB,
     AdjustedPrice,
     ItemPolicy,
     JobAllocation,
@@ -85,14 +86,31 @@ def json_safe(value):
     return value
 
 
+def _blueprint_values(values, current_max_runs=None):
+    return (*values, current_max_runs) if len(values) == 2 else values
+
+
+def saved_blueprint_overrides(production):
+    return {
+        row.item_type_id: (row.material_efficiency, row.time_efficiency, row.max_runs_per_job)
+        for row in production.blueprint_overrides.all()
+    }
+
+
 def validate_blueprints(default_me, default_te, overrides):
     if default_me is None or default_te is None:
         raise PlanningError("Set the default blueprint ME and TE for this plan.")
-    for me, te in [(default_me, default_te), *overrides.values()]:
+    for me, te, max_runs in [(default_me, default_te, None), *overrides.values()]:
         if me is not None and (not isinstance(me, int) or not 0 <= me <= 10):
             raise PlanningError("Blueprint ME must be between 0 and 10.")
         if te is not None and (not isinstance(te, int) or not 0 <= te <= 20):
             raise PlanningError("Blueprint TE must be between 0 and 20.")
+        if max_runs is not None and (
+            type(max_runs) is not int or not 1 <= max_runs <= MAX_BLUEPRINT_RUNS_PER_JOB
+        ):
+            raise PlanningError(
+                f"Max runs per job must be a whole number between 1 and {MAX_BLUEPRINT_RUNS_PER_JOB:,}."
+            )
 
 
 def calculate(
@@ -115,7 +133,9 @@ def calculate_targets(
     blueprint_overrides=None,
     buy_item_ids=(),
 ):
-    blueprint_overrides = blueprint_overrides or {}
+    blueprint_overrides = {
+        tid: _blueprint_values(values) for tid, values in (blueprint_overrides or {}).items()
+    }
     validate_blueprints(default_me, default_te, blueprint_overrides)
     policies = {p.item_type_id: p for p in ItemPolicy.objects.filter(user=user)}
     preferences, _ = UserPreferences.objects.get_or_create(user=user)
@@ -125,10 +145,11 @@ def calculate_targets(
     def context_for(item_id, recipe):
         if item_id in contexts:
             return contexts[item_id]
-        me, te = blueprint_overrides.get(item_id, (None, None))
+        me, te, max_runs = blueprint_overrides.get(item_id, (None, None, None))
         options = {
             "me": (default_me if me is None else me) if recipe.activity == "manufacturing" else 0,
             "te": (default_te if te is None else te) if recipe.activity == "manufacturing" else 0,
+            "max_runs_per_job": max_runs if recipe.activity == "manufacturing" else None,
             "reaction_runs": preferences.reaction_runs,
             "reaction_hours": preferences.reaction_hours,
             "alpha_tax": preferences.alpha_clone_tax,
@@ -240,8 +261,8 @@ def calculate_targets(
             "default_me": default_me,
             "default_te": default_te,
             "overrides": {
-                str(tid): {"me": values[0], "te": values[1]}
-                for tid, values in blueprint_overrides.items()
+                str(tid): {"me": me, "te": te, "max_runs_per_job": max_runs}
+                for tid, (me, te, max_runs) in blueprint_overrides.items()
             },
         },
         "order": result.order,
@@ -374,14 +395,19 @@ def create_plan_for_targets(
 
 
 def save_blueprint_overrides(production, overrides):
-    for tid, (me, te) in overrides.items():
-        if me is None and te is None:
+    for tid, values in overrides.items():
+        me, te, max_runs = _blueprint_values(values)
+        if me is None and te is None and max_runs is None:
             production.blueprint_overrides.filter(item_type_id=tid).delete()
         else:
             PlanBlueprintOverride.objects.update_or_create(
                 plan=production,
                 item_type_id=tid,
-                defaults={"material_efficiency": me, "time_efficiency": te},
+                defaults={
+                    "material_efficiency": me,
+                    "time_efficiency": te,
+                    "max_runs_per_job": max_runs,
+                },
             )
 
 
@@ -460,11 +486,9 @@ def refresh_plan(
     default_me = production.default_material_efficiency if default_me is None else default_me
     default_te = production.default_time_efficiency if default_te is None else default_te
     use_inventory = production.use_inventory if use_inventory is None else use_inventory
-    overrides = {
-        o.item_type_id: (o.material_efficiency, o.time_efficiency)
-        for o in production.blueprint_overrides.all()
-    }
-    overrides.update(blueprint_overrides or {})
+    overrides = saved_blueprint_overrides(production)
+    for tid, values in (blueprint_overrides or {}).items():
+        overrides[tid] = _blueprint_values(values, overrides.get(tid, (None, None, None))[2])
     buy_item_ids = set(map(int, production.snapshot.get("purchase_choices", {})))
     if purchase_change is not None:
         item_id, buy = purchase_change

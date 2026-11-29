@@ -408,13 +408,17 @@ def _plan_page(request, production, settings_form=None, blueprints_formset=None)
         if service and service.pk in services:
             row.facility = service.facility
             blueprint_locations.add(row.facility.structure_id)
-        for name, label in [("material_efficiency", "ME"), ("time_efficiency", "TE")]:
+        for name, placeholder in [
+            ("material_efficiency", "Plan default"),
+            ("time_efficiency", "Plan default"),
+            ("max_runs_per_job", "Automatic"),
+        ]:
             field = row.fields[name]
             field.disabled = production.archived
             field.widget.attrs.update(
-                placeholder="Plan default",
+                placeholder=placeholder,
                 style="max-width: 8rem",
-                **{"aria-label": f"{row.initial.get('name', 'Blueprint')} {label} override (%)"},
+                **{"aria-label": f"{row.initial.get('name', 'Blueprint')} {field.label}"},
             )
 
     reaction_sites = {}
@@ -614,17 +618,17 @@ def refresh_plan(request, pk):
         settings_valid, rows_valid = settings_form.is_valid(), formset.is_valid()
         if not settings_valid or not rows_valid:
             return _plan_page(request, production, settings_form, formset)
+        overrides = {}
+        for row in formset:
+            values = (row.cleaned_data["material_efficiency"], row.cleaned_data["time_efficiency"])
+            if row.add_prefix("max_runs_per_job") in request.POST:
+                values += (row.cleaned_data["max_runs_per_job"],)
+            overrides[row.cleaned_data["item_type_id"]] = values
         options = {
             "default_me": settings_form.cleaned_data["default_material_efficiency"],
             "default_te": settings_form.cleaned_data["default_time_efficiency"],
             "use_inventory": settings_form.cleaned_data["use_inventory"],
-            "blueprint_overrides": {
-                row.cleaned_data["item_type_id"]: (
-                    row.cleaned_data["material_efficiency"],
-                    row.cleaned_data["time_efficiency"],
-                )
-                for row in formset
-            },
+            "blueprint_overrides": overrides,
         }
     try:
         production, detached = refresh_production_plan(request.user, pk, **options)

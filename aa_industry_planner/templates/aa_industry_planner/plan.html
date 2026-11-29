@@ -17,7 +17,7 @@
 {% include 'aa_industry_planner/plan_overview.html' %}
 <details class="aip-panel card aip-plan-panel" data-panel-cookie="aip_blueprints" {% if request.COOKIES.aip_blueprints == 'open' or settings_form.errors or blueprints_formset.total_error_count %}open{% endif %}>
   <summary class="h5">Blueprint settings</summary>
-  <p class="form-text">Leave ME and TE overrides blank to use the plan defaults.</p>
+  <p class="form-text">Leave ME and TE overrides blank to use the plan defaults. For blueprint copies, set Max runs per job to the runs available on a copy. Leave it blank to use the game limits.</p>
   {% if blueprints_formset.forms %}<div class="mb-2">{% include 'aa_industry_planner/copy_skills.html' with skills=all_blueprint_skills activity='manufacturing' incomplete=incomplete_blueprint_skills only %}</div>{% endif %}
   <form method="post" action="{% url 'aa_industry_planner:refresh_plan' plan.pk %}">
     {% csrf_token %}<input type="hidden" name="form" value="blueprints">
@@ -26,10 +26,11 @@
     </fieldset>
     {{ blueprints_formset.management_form }}{{ blueprints_formset.non_form_errors }}
     <div class="table-responsive"><table class="table table-sm align-middle">
-      <thead><tr><th>Manufacturing blueprint</th><th>ME override (%)</th><th>TE override (%)</th><th>BPO/BPC at structure</th></tr></thead>
+      <thead><tr><th>Manufacturing blueprint</th><th>ME override (%)</th><th>TE override (%)</th><th>Max runs per job</th><th>BPO/BPC at structure</th></tr></thead>
       <tbody>{% for row in blueprints_formset %}<tr>
         <td>{{ row.item_type_id }}{% if row.blueprint %}{% include 'aa_industry_planner/copy_name.html' with name=row.blueprint.name only %}{% else %}{{ row.initial.name }}{% endif %}{% include 'aa_industry_planner/copy_skills.html' with skills=row.required_skills name=row.blueprint.name|default:row.initial.name only %}<small>Current ME {{ row.initial.effective_me }} / TE {{ row.initial.effective_te }}</small>{{ row.item_type_id.errors }}{{ row.non_field_errors }}</td>
         <td>{{ row.material_efficiency }}{{ row.material_efficiency.errors }}</td><td>{{ row.time_efficiency }}{{ row.time_efficiency.errors }}</td>
+        <td>{{ row.max_runs_per_job }}{{ row.max_runs_per_job.errors }}</td>
         <td>
           {% if row.facility %}
             {% if row.found %}<span class="text-success"><span aria-hidden="true">✓</span> Found</span>
@@ -39,7 +40,7 @@
             <small>Assigned to {{ row.facility.name }}</small>
           {% else %}<span class="text-body-secondary">No structure</span>{% endif %}
         </td>
-      </tr>{% empty %}<tr><td colspan="4">No manufacturing blueprints currently needed.</td></tr>{% endfor %}</tbody>
+      </tr>{% empty %}<tr><td colspan="5">No manufacturing blueprints currently needed.</td></tr>{% endfor %}</tbody>
     </table></div>
     {% if not plan.archived %}<button class="btn btn-primary">Apply blueprint settings & refresh</button>{% endif %}
   </form>

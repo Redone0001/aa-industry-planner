@@ -27,13 +27,13 @@ The interface inherits the selected Alliance Auth theme (including Flatly, Darkl
 Requires Python 3.11+, Alliance Auth 5.6.x and its existing database, Redis, Celery worker and Beat infrastructure. Install from the public GitHub repository in the AA virtual environment:
 
 ```sh
-python -m pip install "aa-industry-planner @ git+https://github.com/Redone0001/aa-industry-planner.git@v0.10.13"
+python -m pip install "aa-industry-planner @ git+https://github.com/Redone0001/aa-industry-planner.git@v0.10.14"
 ```
 
 To include Discord Multiverse:
 
 ```sh
-python -m pip install "aa-industry-planner[discord] @ git+https://github.com/Redone0001/aa-industry-planner.git@v0.10.13"
+python -m pip install "aa-industry-planner[discord] @ git+https://github.com/Redone0001/aa-industry-planner.git@v0.10.14"
 ```
 
 The public HTTPS installation does not require GitHub authentication.
@@ -42,7 +42,7 @@ To upgrade an existing planner installation, activate the AA virtual environment
 
 ```sh
 python -m pip install --upgrade --no-deps \
-  "aa-industry-planner @ git+https://github.com/Redone0001/aa-industry-planner.git@v0.10.13"
+  "aa-industry-planner @ git+https://github.com/Redone0001/aa-industry-planner.git@v0.10.14"
 python manage.py migrate aa_industry_planner
 python manage.py collectstatic --noinput
 ```
@@ -53,7 +53,7 @@ Existing apps may require SDE 0.2.x. The planner supports that version and does 
 
 ```sh
 python -m pip install --upgrade \
-  "aa-industry-planner @ git+https://github.com/Redone0001/aa-industry-planner.git@v0.10.13" \
+  "aa-industry-planner @ git+https://github.com/Redone0001/aa-industry-planner.git@v0.10.14" \
   "django-eveonline-sde==0.2.0" \
   "django-esi==10.1.0" \
   "django-modeltranslation==0.19.17"
@@ -149,6 +149,8 @@ See [the industry bonus research and rules](docs/industry-bonuses.md) for primar
 ## Plan controls and blueprint settings
 
 New manufacturing plans assume **ME 10 / TE 20**. Expand **Default blueprint ME/TE** on the production form to set different defaults, then edit individual manufacturing blueprints under **Blueprint settings** in the saved plan. Empty per-blueprint ME or TE fields inherit that plan's defaults; `0` is an explicit unresearched value. **Apply blueprint settings & refresh** saves the changes and recalculates. Reactions never receive blueprint ME/TE discounts. Item policies now contain only buy/import and explicit recipe selection.
+
+Set **Max runs per job** on a manufacturing blueprint to match the available runs on a blueprint copy (BPC). The planner applies that cap to each job for the blueprint in this plan. A blank field uses the game limits. Job sizes, including a smaller final batch, are reflected in the production sequence and full drill-down.
 
 **Max reaction runs per job** and optional **Max reaction duration (hours)** limit job size; duration takes precedence when set. Neither setting is a production target. For example, 105 required runs with a 100-run cap create jobs of 100 and 5 runs. Existing stock reduces demand first, then required runs round up only to the recipe’s whole-run output. SDE production limits and the 30-day job limit still apply. Materials, time and installation fees use the actual runs in each job, including the smaller final batch. Refresh saved plans to apply this behavior.
 
