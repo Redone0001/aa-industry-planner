@@ -58,6 +58,9 @@ def test_two_oversize_jobs_automatically_cover_98_units_without_completing_them(
     assert b"2 linked jobs" in response.content
     graph = {n["id"]: n for n in response.context["dependency_graph"]["nodes"]}
     assert graph[1]["state"] == "active" and graph[1]["ongoing"] == 100
+    assert set(graph) == {1} and graph[1]["output"] == 0
+    assert response.context["dependency_graph"]["edges"] == []
+    assert not response.context["tree"]["children"]
     second.status = "ready"
     second.save()
     update_progress(user)
@@ -339,7 +342,7 @@ def test_buy_list_can_show_stocked_inputs_without_copying_them(user, types, clie
     assert response.context["multibuy"] == "Raw input 7"
 
 
-def test_buy_list_only_counts_inputs_for_unstarted_batches(
+def test_plan_only_counts_inputs_for_unstarted_batches(
     user, source, types, client, assigned_facility
 ):
     add_recipe(types, 1, {2: 2, 3: 1})
@@ -364,18 +367,51 @@ def test_buy_list_only_counts_inputs_for_unstarted_batches(
         (5, 5, 5),
     }
     assert page.context["multibuy"] == "Raw input 5\nShared material 3"
+    branches = {branch["item"]["id"]: branch for branch in page.context["tree"]["children"]}
+    assert branches[2]["item"]["state"] == "active"
+    assert branches[2]["item"]["output"] == 1
+    assert {child["item"]["id"]: child["edge_quantity"] for child in branches[2]["children"]} == {
+        4: 3,
+        5: 2,
+    }
+    steps = {step.item_type_id: step for step in page.context["steps"]}
+    assert steps[2].remaining_materials == {"4": 3, "5": 2}
+    assert {row["name"]: row["required"] for row in steps[2].input_inventory} == {
+        "Raw input": 2,
+        "Shared material": 3,
+    }
 
     stock.quantity = 3
     stock.save(update_fields=["quantity"])
     refresh_plan(user, plan.pk)
-    assert client.get(url).context["multibuy"] == "Raw input 3\nShared material 3"
-
-    job.runs, job.status = 2, "ready"
-    job.save(update_fields=["runs", "status"])
     page = client.get(url)
+    assert page.context["multibuy"] == "Raw input 3\nShared material 3"
+    graph = {node["id"]: node for node in page.context["dependency_graph"]["nodes"]}
+    assert graph[5]["required"] == 5 and graph[5]["stock"] == 2
+    assert [pile["quantity"] for pile in graph[5]["stock_locations"]] == [2]
+
+    job.runs = 2
+    job.save(update_fields=["runs"])
+    page = client.get(url)
+    branches = {branch["item"]["id"]: branch for branch in page.context["tree"]["children"]}
+    assert branches[2]["item"]["ongoing"] == 100 and branches[2]["item"]["output"] == 0
+    assert not branches[2]["children"]
+    assert [(child["item"]["id"], child["edge_quantity"]) for child in branches[3]["children"]] == [
+        (5, 3),
+    ]
+    assert {(edge["source"], edge["target"]) for edge in page.context["dependency_graph"]["edges"]} == {
+        (1, 2), (1, 3), (3, 5),
+    }
+    step = next(step for step in page.context["steps"] if step.item_type_id == 2)
+    step_html = page.content.split(f'id="step-{step.position}"'.encode(), 1)[1]
+    assert b"No materials still required for this step." in step_html.split(b"</details>", 1)[0]
     assert page.context["multibuy"] == "Raw input 3"
     assert [row["type_id"] for row in page.context["buy_inputs"]] == [5]
     assert b'data-buy-line="Raw input 3"' in page.content
+
+    job.status = "ready"
+    job.save(update_fields=["status"])
+    assert client.get(url).context["multibuy"] == "Raw input 3"
 
     make_job(user, source, job_id=456, runs=1, status="delivered")
     page = client.get(url)

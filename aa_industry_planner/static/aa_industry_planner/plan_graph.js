@@ -185,7 +185,11 @@
     const heading = element("span", "aip-graph-node-heading");
     heading.append(icon(node.id), element("strong", "aip-graph-node-name", node.name));
     button.append(heading, element("strong", "aip-graph-node-quantity", `Need ${number(node.required)}`));
-    const caption = node.state === "covered" ? `${number(node.covered_quantity)} covered` : node.output ? `Make ${number(node.output)}${node.stock ? ` · Stock ${number(node.stock)}` : ""}` : node.kind === "buy" ? `Buy ${number(node.missing)}${node.stock ? ` · Stock ${number(node.stock)}` : ""}` : `Stock ${number(node.stock)}`;
+    const caption = node.state === "covered" ? `${number(node.covered_quantity)} covered` : [
+      node.output && `Make ${number(node.output)}`,
+      node.kind === "buy" && node.missing && `Buy ${number(node.missing)}`,
+      node.stock && `Stock ${number(node.stock)}`,
+    ].filter(Boolean).join(" · ");
     button.append(element("span", "aip-graph-node-caption", caption));
     button.append(element("span", "aip-graph-node-status", node.state_label));
     const footer = element("span", "aip-graph-node-footer");

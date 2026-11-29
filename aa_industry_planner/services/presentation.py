@@ -48,55 +48,77 @@ def fee_presentation(details):
 
 
 def visible_stock_details(details, transfer_names):
-    def eligible_piles(row):
-        return [
-            dict(pile, name=transfer_names[pile["location_id"]])
-            for pile in row.get("stock_elsewhere", [])
-            if pile["location_id"] in transfer_names
-        ]
-
     return dict(
         details,
-        stock_elsewhere=eligible_piles(details),
-        input_inventory=[
-            dict(row, stock_elsewhere=eligible_piles(row))
-            for row in details.get("input_inventory", [])
+        stock_elsewhere=[
+            dict(pile, name=transfer_names[pile["location_id"]])
+            for pile in details.get("stock_elsewhere", [])
+            if pile["location_id"] in transfer_names
         ],
     )
 
 
-def remaining_purchase(node, demand, stock_consumption):
-    required = sum(demand.values())
-    stock = 0
-    elsewhere = []
-    visible = {pile["location_id"]: pile["name"] for pile in node.get("stock_elsewhere", [])}
+def remaining_piles(piles, quantity, used=0):
+    remaining = []
+    for pile in piles:
+        deducted = min(used, pile["quantity"])
+        used -= deducted
+        amount = min(quantity, pile["quantity"] - deducted)
+        if amount:
+            remaining.append(dict(pile, quantity=amount))
+            quantity -= amount
+    return remaining
+
+
+def remaining_inventory(node, demand, stock_consumption):
     requirements = node.get("inventory_requirements", [])
     if not requirements:
         # Older plans saved one pooled stock allocation per item.
-        demand = {None: required}
+        demand = {None: sum(demand.values())}
         stock_consumption = {None: sum(stock_consumption.values())}
         requirements = [dict(consumer_id=None, from_stock=node["from_stock"])]
 
+    names = {pile["location_id"]: pile["name"] for pile in node.get("stock_locations", [])}
+    visible = {pile["location_id"]: pile["name"] for pile in node.get("stock_elsewhere", [])}
     for row in requirements:
         consumer = row["consumer_id"]
         future = demand.get(consumer, 0)
+        if not future:
+            continue
         # Installed jobs can have used the stock saved for this consumer.
-        covered = min(future, max(0, row["from_stock"] - stock_consumption.get(consumer, 0)))
-        stock += covered
-        missing = future - covered
-        for key, quantity in row.get("elsewhere", {}).items():
-            location = int(key)
-            if missing > 0 and location in visible:
-                amount = min(missing, quantity)
-                elsewhere.append(dict(location_id=location, name=visible[location], quantity=amount))
-                missing -= amount
+        used = stock_consumption.get(consumer, 0)
+        stock = min(future, max(0, row["from_stock"] - used))
+        destination = row.get("destination_id")
+        allocations = [
+            dict(
+                location_id=loc,
+                name=names[loc],
+                quantity=amount,
+                transfer=bool(destination and loc != destination),
+            )
+            for loc, amount in sorted(
+                ((int(key), amount) for key, amount in row.get("allocations", {}).items()),
+                key=lambda pile: (pile[0] != destination, pile[0]),
+            )
+            if loc in names
+        ]
+        elsewhere = [
+            dict(location_id=loc, name=visible[loc], quantity=amount)
+            for key, amount in row.get("elsewhere", {}).items()
+            if (loc := int(key)) in visible
+        ]
+        yield consumer, dict(
+            name=node["name"],
+            required=future,
+            from_stock=stock,
+            missing=future - stock,
+            allocations=remaining_piles(allocations, stock, used),
+            stock_elsewhere=remaining_piles(elsewhere, future - stock),
+        )
 
-    return dict(
-        node, required=required, from_stock=stock, missing=required - stock, stock_elsewhere=elsewhere
-    )
 
-
-def plan_buy_inputs(snapshot, steps, checked, calculated_at):
+def plan_materials(snapshot, steps, calculated_at):
+    """Project the saved plan onto the work that still needs to start."""
     consumed = stock_consumption_since(steps, calculated_at)
     work, _ = remaining_work(
         steps,
@@ -104,35 +126,66 @@ def plan_buy_inputs(snapshot, steps, checked, calculated_at):
         include_external=True,
         stock_consumption=consumed,
     )
-    demand = defaultdict(dict)
+    demand, step_inputs = defaultdict(dict), defaultdict(list)
     stock_consumption = defaultdict(dict)
     for consumer, materials in consumed.items():
         for item, amount in materials.items():
             stock_consumption[item][consumer] = amount
     for target in saved_targets(snapshot):
         demand[target["type_id"]][None] = target["quantity"]
-    for consumer, row in work.items():
-        for item, amount in row.remaining_inputs().items():
-            if amount:
-                demand[item][consumer] = amount
+    materials = {
+        tid: {str(item): amount for item, amount in row.remaining_inputs().items() if amount}
+        for tid, row in work.items()
+    }
+    for consumer, inputs in materials.items():
+        for item, amount in inputs.items():
+            demand[int(item)][consumer] = amount
 
-    choices = snapshot.get("purchase_choices", {})
+    remaining = {}
+    for key, node in snapshot.get("nodes", {}).items():
+        tid = int(key)
+        rows = list(remaining_inventory(node, demand[tid], stock_consumption[tid]))
+        for consumer, row in rows:
+            if consumer is not None:
+                step_inputs[consumer].append(row)
+        required = sum(demand[tid].values())
+        stock = sum(row["from_stock"] for _, row in rows)
+        pending = work.get(tid)
+        remaining[key] = dict(
+            node,
+            required=required,
+            from_stock=stock,
+            missing=required - stock,
+            stock_locations=[pile for _, row in rows for pile in row["allocations"]],
+            stock_elsewhere=[pile for _, row in rows for pile in row["stock_elsewhere"]],
+            materials=materials.get(tid, {}),
+            pending_runs=pending.pending_runs if pending else node.get("runs", 0),
+            pending_output=(
+                pending.pending_runs * pending.output_per_run if pending else node.get("output", 0)
+            ),
+        )
+    return remaining, step_inputs
+
+
+def plan_buy_inputs(remaining, checked, choices):
     return sorted(
         (
             dict(
-                remaining_purchase(node, demand[int(tid)], stock_consumption[int(tid)]),
+                node,
                 checked=int(tid) in checked,
                 planned_purchase=tid in choices,
             )
-            for tid, node in snapshot.get("nodes", {}).items()
-            if node["required"] and not node["runs"] and int(tid) in demand
+            for tid, node in remaining.items()
+            if node["required"] and not node["runs"]
         ),
         key=lambda row: row["name"].casefold(),
     )
 
 
-def plan_views(snapshot, steps, checked=()):
+def plan_views(snapshot, steps, checked=(), *, remaining=None):
     raw = snapshot.get("nodes", {})
+    if remaining is None:
+        remaining = raw
     baseline = snapshot.get("before_purchases", {})
     purchases = snapshot.get("purchase_choices", {})
     roots = [int(row["type_id"]) for row in snapshot.get("targets", [])] or [
@@ -141,10 +194,11 @@ def plan_views(snapshot, steps, checked=()):
     nodes = {}
     for key in raw | baseline:
         tid = int(key)
-        row = raw.get(key, {})
+        saved = raw.get(key, {})
+        row = remaining.get(key, {})
         original = baseline.get(key, {})
         required = row.get("required", 0)
-        covered_quantity = max(0, original.get("required", 0) - required)
+        covered_quantity = max(0, original.get("required", 0) - saved.get("required", 0))
         if tid not in roots and not (required or covered_quantity):
             continue
         context = row.get("context") or {}
@@ -181,7 +235,7 @@ def plan_views(snapshot, steps, checked=()):
             "covered_step": bool(original.get("runs") and not row.get("runs") and covered_quantity),
             "removed_runs": max(0, original.get("runs", 0) - row.get("runs", 0)),
             "missing": row.get("missing", 0),
-            "output": row.get("output", 0),
+            "output": row.get("pending_output", row.get("output", 0)),
             "kind": kind,
             "kind_label": {
                 "manufacturing": "Manufacture",
@@ -192,7 +246,7 @@ def plan_views(snapshot, steps, checked=()):
             "facility": context.get("facility", ""),
             "system": context.get("system", ""),
             "seconds": row.get("estimated_seconds", 0),
-            "runs": row.get("runs", 0),
+            "runs": row.get("pending_runs", row.get("runs", 0)),
             "step": step.get("position"),
             "progress": step.get("progress", 0),
             "ongoing": step.get("ongoing", 0),
@@ -217,14 +271,23 @@ def plan_views(snapshot, steps, checked=()):
         }
     edges, children, parents = [], defaultdict(list), defaultdict(list)
     active_inputs = set()
-    for tid in nodes:
-        materials = raw.get(str(tid), {}).get("materials", {})
+    connected = set(roots)
+    pending = list(roots)
+    for tid in pending:
+        row = remaining.get(str(tid), {})
+        saved = raw.get(str(tid), {})
+        materials = row.get("materials", {})
         original = baseline.get(str(tid), {}).get("materials", {})
-        for child, quantity in (original | materials).items():
+        if saved.get("runs") and not nodes[tid]["runs"]:
+            original = {}  # All jobs that could use these inputs have already started.
+        for child in original | materials:
             amount = materials.get(child, 0)
-            covered = max(0, original.get(child, 0) - amount)
+            covered = max(0, original.get(child, 0) - saved.get("materials", {}).get(child, 0))
             child = int(child)
-            if child in nodes and quantity:
+            if child in nodes and (amount or covered):
+                if child not in connected:
+                    connected.add(child)
+                    pending.append(child)
                 edge = {"source": tid, "target": child, "quantity": amount}
                 if covered:
                     edge["covered_quantity"] = covered
@@ -233,6 +296,7 @@ def plan_views(snapshot, steps, checked=()):
                 parents[child].append(tid)
                 if amount:
                     active_inputs.add(child)
+    nodes = {tid: node for tid, node in nodes.items() if tid in connected}
     indegree = {tid: len(parents[tid]) for tid in nodes}
     queue = deque(tid for tid in nodes if not indegree[tid])
     depth = dict.fromkeys(nodes, 0)

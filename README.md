@@ -27,13 +27,13 @@ The interface inherits the selected Alliance Auth theme (including Flatly, Darkl
 Requires Python 3.11+, Alliance Auth 5.6.x and its existing database, Redis, Celery worker and Beat infrastructure. Install from the public GitHub repository in the AA virtual environment:
 
 ```sh
-python -m pip install "aa-industry-planner @ git+https://github.com/Redone0001/aa-industry-planner.git@v0.10.5"
+python -m pip install "aa-industry-planner @ git+https://github.com/Redone0001/aa-industry-planner.git@v0.10.6"
 ```
 
 To include Discord Multiverse:
 
 ```sh
-python -m pip install "aa-industry-planner[discord] @ git+https://github.com/Redone0001/aa-industry-planner.git@v0.10.5"
+python -m pip install "aa-industry-planner[discord] @ git+https://github.com/Redone0001/aa-industry-planner.git@v0.10.6"
 ```
 
 The public HTTPS installation does not require GitHub authentication.
@@ -42,7 +42,7 @@ To upgrade an existing planner installation, activate the AA virtual environment
 
 ```sh
 python -m pip install --upgrade --no-deps \
-  "aa-industry-planner @ git+https://github.com/Redone0001/aa-industry-planner.git@v0.10.5"
+  "aa-industry-planner @ git+https://github.com/Redone0001/aa-industry-planner.git@v0.10.6"
 python manage.py migrate aa_industry_planner
 python manage.py collectstatic --noinput
 ```
@@ -53,7 +53,7 @@ Existing apps may require SDE 0.2.x. The planner supports that version and does 
 
 ```sh
 python -m pip install --upgrade \
-  "aa-industry-planner @ git+https://github.com/Redone0001/aa-industry-planner.git@v0.10.5" \
+  "aa-industry-planner @ git+https://github.com/Redone0001/aa-industry-planner.git@v0.10.6" \
   "django-eveonline-sde==0.2.0" \
   "django-esi==10.1.0" \
   "django-modeltranslation==0.19.17"
@@ -179,6 +179,8 @@ Saved calculations retain their original snapshot. Old calculations that used po
 ## Reading the production chain
 
 The graph, tree and production sequence share availability colours: **solid green** for stock/completed output, **blue** for ready to craft, **purple** for active/paused jobs, **amber** for buy/import and **grey** for missing inputs. A **dashed border** identifies a shared input while retaining its availability colour. Activity names still distinguish manufacturing and reactions.
+
+The tree, graph and step material tables show inputs for unstarted batches. A step whose full output is already in active jobs keeps its purple status and has no remaining material requirements. Partially covered steps show the materials for the runs still to start. Shared inputs remain visible on branches that still need them.
 
 Readiness uses the latest authorized, included inventory at each step’s saved production and storage locations, with a visible online production service. Finished linked jobs supply their credited output at the job’s structure after setting aside units requested as plan targets. Steps relying on delivery show **Ready to craft · deliver inputs**. When ESI reports delivery, the output still covers inputs until the source’s asset snapshot reaches the job’s recorded delivery time. Reimporting an older cached snapshot preserves this coverage. Each step still requires every remaining input, and shared quantities are allocated once in production order. Storage supplies are marked for hauling. The Production queue applies the same check to the next batch and uses these finished job quantities within their linked plan. Historic plans without saved location scopes need a refresh.
 

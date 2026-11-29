@@ -97,6 +97,7 @@ from .services.planning import refresh_plan as refresh_production_plan
 from .services.presentation import (
     fee_presentation,
     plan_buy_inputs,
+    plan_materials,
     plan_progress,
     plan_views,
     visible_stock_details,
@@ -250,8 +251,6 @@ def _plan_page(request, production, settings_form=None, blueprints_formset=None)
         tid: visible_stock_details(node, transfer_names)
         for tid, node in snapshot.get("nodes", {}).items()
     }
-    for step in steps:
-        step.details = visible_stock_details(step.details, transfer_names)
     step_map = {step.item_type_id: step for step in steps}
     checked = set(production.checklist.filter(checked=True).values_list("item_type_id", flat=True))
     services = set(
@@ -367,6 +366,7 @@ def _plan_page(request, production, settings_form=None, blueprints_formset=None)
     )
 
     display_snapshot = dict(snapshot, nodes=nodes)
+    remaining, step_inputs = plan_materials(display_snapshot, steps, production.calculated_at)
     tree, dependency_graph = plan_views(
         display_snapshot,
         {
@@ -381,9 +381,10 @@ def _plan_page(request, production, settings_form=None, blueprints_formset=None)
             for tid, step in step_map.items()
         },
         checked,
+        remaining=remaining,
     )
     purchase_choices = snapshot.get("purchase_choices", {})
-    buy_inputs = plan_buy_inputs(display_snapshot, steps, checked, production.calculated_at)
+    buy_inputs = plan_buy_inputs(remaining, checked, purchase_choices)
     inputs = [row for row in buy_inputs if row["missing"]]
     classifications = {
         tid: (group, category)
@@ -407,15 +408,13 @@ def _plan_page(request, production, settings_form=None, blueprints_formset=None)
     copy_categories = [("minerals", "Minerals"), ("pi", "PI"), ("moon-goo", "Moon goo")]
     available_categories = {row["category"] for row in inputs}
     graph_nodes = {n["id"]: n for n in dependency_graph["nodes"]}
-    dependencies = {
-        s.item_type_id: [
-            step_map[int(t)].position for t in s.details.get("materials", {}) if int(t) in step_map
-        ]
-        for s in steps
-    }
     cost = plan_cost(snapshot)
     for step in steps:
-        step.dependency_positions = dependencies[step.item_type_id]
+        step.remaining_materials = remaining.get(str(step.item_type_id), {}).get("materials", {})
+        step.input_inventory = step_inputs.get(step.item_type_id, [])
+        step.dependency_positions = [
+            step_map[int(t)].position for t in step.remaining_materials if int(t) in step_map
+        ]
         graph_node = graph_nodes.get(step.item_type_id, {})
         step.shared = graph_node.get("shared", False)
         step.removed_runs = graph_node.get("removed_runs", 0)
