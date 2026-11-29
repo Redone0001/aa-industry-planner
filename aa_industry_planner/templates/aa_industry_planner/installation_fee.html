@@ -3,6 +3,10 @@
   <button class="aip-fee-trigger" type="button" aria-label="Installation fee calculation for {{ step.item_type.name }}" aria-describedby="fee-{{ step.pk }}">{{ step.details.estimated_job_cost|compact_isk }} <span aria-hidden="true">ⓘ</span></button>
   <span class="aip-fee-popup" role="tooltip" id="fee-{{ step.pk }}">
     <strong>Installation fee calculation</strong>
+    {% if step.fee.ccp_fee != None %}
+      <span class="aip-fee-line"><span>CCP / NPC fees</span><strong>{{ step.fee.ccp_fee|exact_number }} ISK</strong></span>
+      <span class="aip-fee-line"><span>Facility owner tax</span><strong>{{ step.fee.owner_fee|exact_number }} ISK</strong></span>
+    {% endif %}
     {% if step.fee.breakdown %}
       <span class="aip-fee-formula">EIV × (system index × cost multiplier + facility tax + SCC + Alpha)</span>
       <span class="aip-fee-line"><span>EIV per run</span><strong>{{ step.fee.breakdown.eiv_per_run|exact_number }} ISK</strong></span>
@@ -16,6 +20,7 @@
       <span class="aip-fee-line"><span>Combined taxes (rounded)</span><strong>{{ step.fee.breakdown.tax_fee|exact_number }} ISK</strong></span>
       <span class="aip-fee-line aip-fee-total"><span>Total installation fee</span><strong>{{ step.fee.breakdown.total|exact_number }} ISK</strong></span>
       <span class="aip-fee-note">System fee and combined taxes are each rounded down to whole ISK per job, then summed. Individual tax amounts above are before that rounding.</span>
+      {% if step.fee.ccp_fee != None %}<span class="aip-fee-note">The player-owned facility tax estimate is rounded down per job. CCP / NPC fees account for the rest of the rounded total, including any NPC station tax.</span>{% endif %}
       <span class="aip-fee-note">Index retrieved: {% if step.fee.index_retrieved_at %}{{ step.fee.index_retrieved_at|date:'d M Y H:i:s T' }}{% else %}Unknown{% endif %}. Hourly sample: {{ step.fee.index_sample_at|date:'d M Y H:i T'|default:'Unknown' }}.</span>
       <span class="aip-fee-note">CCP index last modified: {{ step.fee.index_source_modified_at|date:'d M Y H:i:s T'|default:'Unknown' }}. Cache expires: {{ step.fee.index_cache_expires_at|date:'d M Y H:i:s T'|default:'Unknown' }}.</span>
       <span class="aip-fee-note">Prices retrieved (oldest input): {{ step.fee.prices_retrieved_at|date:'d M Y H:i:s T'|default:'Unknown' }}.</span>

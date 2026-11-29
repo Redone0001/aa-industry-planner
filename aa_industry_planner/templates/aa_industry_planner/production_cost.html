@@ -13,6 +13,12 @@
           <th scope="row" class="text-wrap"><span aria-hidden="true">+</span> Production fees</th>
           {% for side in cost.markets %}<td class="number">{% include 'aa_industry_planner/cost_estimate.html' with estimate=cost.fees only %}</td>{% endfor %}
         </tr>
+        {% for recipient, estimate in cost.fee_recipients.items %}
+        <tr>
+          <th scope="row" class="text-wrap ps-3 small fw-normal">{{ recipient }}</th>
+          {% for side in cost.markets %}<td class="number">{% include 'aa_industry_planner/cost_estimate.html' with estimate=estimate only %}</td>{% endfor %}
+        </tr>
+        {% endfor %}
       </tbody>
       <tfoot class="table-group-divider">
         <tr class="fw-bold">
@@ -35,6 +41,12 @@
           <th scope="row" class="text-wrap"><span aria-hidden="true">+</span> Production fees</th>
           <td class="number">{% include 'aa_industry_planner/cost_estimate.html' with estimate=cost.fees only %}</td>
         </tr>
+        {% for recipient, estimate in cost.fee_recipients.items %}
+        <tr>
+          <th scope="row" class="text-wrap ps-3 small fw-normal">{{ recipient }}</th>
+          <td class="number">{% include 'aa_industry_planner/cost_estimate.html' with estimate=estimate only %}</td>
+        </tr>
+        {% endfor %}
       </tbody>
       <tfoot class="table-group-divider">
         <tr class="fw-bold">
@@ -99,4 +111,5 @@
     </p>
   {% endif %}
   {% if cost.missing_fees %}<p class="text-warning mb-0">{{ cost.missing_fees }} step{{ cost.missing_fees|pluralize }} without a fee estimate.</p>{% endif %}
+  {% if cost.missing_fee_splits %}<p class="text-warning mb-0">{{ cost.missing_fee_splits }} saved fee{{ cost.missing_fee_splits|pluralize }} without a recipient breakdown.{% if not plan.archived %} Refresh this plan to update the fee estimates.{% endif %}</p>{% endif %}
 </section>

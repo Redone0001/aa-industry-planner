@@ -2,7 +2,7 @@
 
 from collections import Counter
 from dataclasses import dataclass
-from decimal import Decimal, InvalidOperation
+from decimal import ROUND_FLOOR, Decimal, InvalidOperation
 
 import requests
 from django.conf import settings
@@ -10,6 +10,8 @@ from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
 from aa_industry_planner.models import ProductionPlan
+
+from .locations import is_station_id
 
 JANICE_PRICER = "https://janice.e-351.com/api/rest/v2/pricer"
 MARKET_SIDES = ("buy", "sell")
@@ -137,6 +139,38 @@ def _market_value(quantities, prices):
     return Estimate(value if priced or not quantities else None, missing)
 
 
+def installation_fee_recipients(node):
+    """Estimate the CCP/NPC and player-owner shares from the saved job calculation."""
+    total = node.get("estimated_job_cost")
+    context = node.get("context") or {}
+    structure_id = context.get("structure_id")
+    if total is None or not structure_id:
+        return None, None
+    total = Decimal(total)
+    if is_station_id(int(structure_id)):
+        return total, ZERO
+
+    batches = (node.get("cost_details") or {}).get("batches")
+    rate = context.get("facility_tax")
+    if not batches or rate is None:
+        return None, None
+    rate = Decimal(rate)
+    owner = sum(
+        (
+            (Decimal(batch["eiv"]) * rate).to_integral_value(rounding=ROUND_FLOOR) * batch["jobs"]
+            for batch in batches
+        ),
+        ZERO,
+    )
+    # The saved total rounds combined taxes per job. Put the residual on the CCP/NPC side.
+    return total - owner, owner
+
+
+def _fee_estimate(fees):
+    known = [fee for fee in fees if fee is not None]
+    return Estimate(sum(known, ZERO) if known or not fees else None, len(fees) - len(known))
+
+
 def _step_values(nodes, step_inputs, fees, prices):
     values = {}
     # Saved order lists inputs before the steps that consume them.
@@ -181,9 +215,11 @@ def plan_cost(snapshot):
     }
     fees = {tid: node.get("estimated_job_cost") for tid, node in nodes.items() if node["runs"]}
     fees = {tid: Decimal(fee) if fee is not None else None for tid, fee in fees.items()}
-    priced_fees = [fee for fee in fees.values() if fee is not None]
-    missing_fees = len(fees) - len(priced_fees)
-    fee_total = Estimate(sum(priced_fees, ZERO) if priced_fees or not fees else None, missing_fees)
+    fee_total = _fee_estimate(fees.values())
+    missing_fees = fee_total.missing
+    recipients = [installation_fee_recipients(nodes[tid]) for tid in fees]
+    ccp_fees = _fee_estimate([ccp for ccp, _ in recipients])
+    owner_fees = _fee_estimate([owner for _, owner in recipients])
     markets = {}
     step_values = {}
     missing_quotes = {}
@@ -208,6 +244,7 @@ def plan_cost(snapshot):
     return dict(
         markets=markets,
         fees=fee_total,
+        fee_recipients={"CCP / NPC fees": ccp_fees, "Facility owner tax": owner_fees},
         steps=step_values,
         surplus=dict(
             rows=sorted(surplus_rows.values(), key=lambda row: row["name"].casefold()),
@@ -215,6 +252,7 @@ def plan_cost(snapshot):
         ),
         missing_quotes=missing_quotes,
         missing_fees=missing_fees,
+        missing_fee_splits=ccp_fees.missing - missing_fees,
         fetched_at=parse_datetime(fetched_at) if fetched_at else None,
         refresh_failed=quotes.get("refresh_failed", False),
         janice_configured=bool(getattr(settings, "JANICE_API_KEY", "")),

@@ -4,6 +4,7 @@ from collections import Counter, defaultdict, deque
 
 from django.utils.dateparse import parse_datetime
 
+from .costs import installation_fee_recipients
 from .scheduling import remaining_work, saved_targets, stock_consumption_since, target_production
 
 NODE_WIDTH = 240
@@ -24,6 +25,7 @@ def plan_progress(steps):
 def fee_presentation(details):
     context = details.get("context") or {}
     cost = details.get("cost_details") or {}
+    ccp_fee, owner_fee = installation_fee_recipients(details)
 
     def date(value):
         try:
@@ -33,6 +35,8 @@ def fee_presentation(details):
 
     return dict(
         breakdown=cost,
+        ccp_fee=ccp_fee,
+        owner_fee=owner_fee,
         index_retrieved_at=date(context.get("index_retrieved_at")),
         index_source_modified_at=date(context.get("index_source_modified_at")),
         index_cache_expires_at=date(context.get("index_cache_expires_at")),

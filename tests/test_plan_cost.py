@@ -6,10 +6,14 @@ from requests import Timeout
 
 from aa_industry_planner.models import (
     AdjustedPrice,
+    Facility,
+    FacilityAssignment,
+    FacilityService,
     InventorySource,
     ItemPolicy,
     ManualStock,
     SystemCostIndex,
+    UserPreferences,
 )
 from aa_industry_planner.services.costs import Estimate, plan_cost
 from aa_industry_planner.services.planning import (
@@ -19,6 +23,58 @@ from aa_industry_planner.services.planning import (
 )
 
 from .conftest import add_recipe
+
+
+def test_production_fees_show_ccp_and_player_owner_shares(user, client, types, assigned_facility):
+    assigned_facility.structure_id = 60_003_760
+    assigned_facility.save(update_fields=["structure_id"])
+    player_structure = Facility.objects.create(
+        name="Reaction facility",
+        structure_id=1_000_000_000_002,
+        solar_system=assigned_facility.solar_system,
+    )
+    reaction_service = FacilityService.objects.create(
+        facility=player_structure, activity="reaction", facility_tax=Decimal(".0275")
+    )
+    FacilityAssignment.objects.create(user=user, activity="reaction", service=reaction_service)
+    UserPreferences.objects.create(user=user, alpha_clone_tax=Decimal(".0025"))
+    add_recipe(types, 1, {2: 1, 5: 1})
+    add_recipe(types, 2, {5: 1}, activity="reaction")
+    for activity in ("manufacturing", "reaction"):
+        SystemCostIndex.objects.create(
+            solar_system=assigned_facility.solar_system,
+            activity=activity,
+            cost_index=Decimal(".1"),
+        )
+    AdjustedPrice.objects.create(type_id=2, adjusted_price=300)
+    AdjustedPrice.objects.create(type_id=5, adjusted_price=95)
+    plan = create_plan(user, 1, 2, use_inventory=False, default_me=0)
+    client.force_login(user)
+    url = reverse("aa_industry_planner:plan", args=[plan.pk])
+    page = client.get(url)
+    cost = page.context["cost"]
+    assert cost["fees"] == Estimate(144)
+    assert cost["fee_recipients"] == {
+        "CCP / NPC fees": Estimate(140),
+        "Facility owner tax": Estimate(4),
+    }
+    cost_panel = page.content.split(b'id="production-cost"', 1)[1].split(b"</section>", 1)[0]
+    assert cost_panel.count(b"CCP / NPC fees") == cost_panel.count(b"Facility owner tax") == 3
+    assert cost_panel.count(b">140</span>") == cost_panel.count(b">4</span>") == 4
+    assert b"Facility owner tax</span><strong>4 ISK" in page.content
+    assert b"Facility owner tax</span><strong>0 ISK" in page.content
+    assert b"CCP / NPC fees</span><strong>26 ISK" in page.content
+    assert b"CCP / NPC fees</span><strong>114 ISK" in page.content
+
+    plan.snapshot["nodes"]["2"].pop("cost_details")
+    plan.save(update_fields=["snapshot"])
+    old_page = client.get(url)
+    assert old_page.context["cost"]["fees"] == Estimate(144)
+    assert old_page.context["cost"]["fee_recipients"] == {
+        "CCP / NPC fees": Estimate(114, 1),
+        "Facility owner tax": Estimate(0, 1),
+    }
+    assert b"1 saved fee without a recipient breakdown" in old_page.content
 
 
 def test_explicit_refresh_prices_inputs_and_outputs_and_preserves_quotes_on_failure(
@@ -85,10 +141,13 @@ def test_explicit_refresh_prices_inputs_and_outputs_and_preserves_quotes_on_fail
         assert (
             calculation.index(b"All inputs")
             < calculation.index(b"Production fees")
+            < calculation.index(b"CCP / NPC fees")
+            < calculation.index(b"Facility owner tax")
             < calculation.index(b"Total production cost")
         )
         assert b"Inputs still to buy" not in calculation
-        assert calculation.count(b">81</span>") == 2
+        fee_row = calculation.split(b"Production fees", 1)[1].split(b"</tr>", 1)[0]
+        assert fee_row.count(b">81</span>") == 2
         assert b">282.5</span>" in calculation and b">363.5</span>" in calculation
         assert (
             b"Inputs still to buy" in purchase_estimate and b">262 ISK</span>" in purchase_estimate
@@ -197,6 +256,10 @@ def test_saved_sell_only_quotes_and_unknown_fees_keep_incomplete_profitability_u
     page = client.get(reverse("aa_industry_planner:plan", args=[plan.pk]))
     costs = page.context["cost"]
     assert costs["markets"]["buy"]["inputs"] == Estimate(None, 2)
+    assert costs["fee_recipients"] == {
+        "CCP / NPC fees": Estimate(None, 2),
+        "Facility owner tax": Estimate(None, 2),
+    }
     assert costs["markets"]["sell"]["inputs"] == Estimate(40, 1)
     assert costs["markets"]["buy"]["total"] == Estimate(None, 4)
     assert costs["markets"]["sell"]["total"] == Estimate(40, 3)

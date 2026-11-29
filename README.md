@@ -27,13 +27,13 @@ The interface inherits the selected Alliance Auth theme (including Flatly, Darkl
 Requires Python 3.11+, Alliance Auth 5.6.x and its existing database, Redis, Celery worker and Beat infrastructure. Install from the public GitHub repository in the AA virtual environment:
 
 ```sh
-python -m pip install "aa-industry-planner @ git+https://github.com/Redone0001/aa-industry-planner.git@v0.10.4"
+python -m pip install "aa-industry-planner @ git+https://github.com/Redone0001/aa-industry-planner.git@v0.10.5"
 ```
 
 To include Discord Multiverse:
 
 ```sh
-python -m pip install "aa-industry-planner[discord] @ git+https://github.com/Redone0001/aa-industry-planner.git@v0.10.4"
+python -m pip install "aa-industry-planner[discord] @ git+https://github.com/Redone0001/aa-industry-planner.git@v0.10.5"
 ```
 
 The public HTTPS installation does not require GitHub authentication.
@@ -42,7 +42,7 @@ To upgrade an existing planner installation, activate the AA virtual environment
 
 ```sh
 python -m pip install --upgrade --no-deps \
-  "aa-industry-planner @ git+https://github.com/Redone0001/aa-industry-planner.git@v0.10.4"
+  "aa-industry-planner @ git+https://github.com/Redone0001/aa-industry-planner.git@v0.10.5"
 python manage.py migrate aa_industry_planner
 python manage.py collectstatic --noinput
 ```
@@ -53,7 +53,7 @@ Existing apps may require SDE 0.2.x. The planner supports that version and does 
 
 ```sh
 python -m pip install --upgrade \
-  "aa-industry-planner @ git+https://github.com/Redone0001/aa-industry-planner.git@v0.10.4" \
+  "aa-industry-planner @ git+https://github.com/Redone0001/aa-industry-planner.git@v0.10.5" \
   "django-eveonline-sde==0.2.0" \
   "django-esi==10.1.0" \
   "django-modeltranslation==0.19.17"
@@ -281,6 +281,8 @@ Both panels remember their open or closed state in browser cookies. Use the copy
 **Copy skills** next to each name copies the SDE requirements for that manufacturing blueprint or reaction formula. **Copy all required skills** at the top of each panel combines its rows and keeps the highest required level for each skill. The clipboard uses one English skill name and level per line for **Import skills from clipboard** in EVE Skill Plans. The requirements ship with the planner and are generated from CCP's `blueprints` and `types` tables using `scripts/build_blueprint_skills.py`. [CCP Static Data](https://developers.eveonline.com/docs/services/static-data/)
 
 **Production cost** adds the value of all inputs and the production fees in each Jita 4-4 column. **Inputs still to buy** shows the purchase portion of all inputs below the calculation. If a quote or fee estimate is missing, the panel labels any partial amount as a known subtotal. Configure `JANICE_API_KEY` in Alliance Auth’s `local.py` and use **Refresh plan** to fetch both market sides for inputs and outputs. Applying blueprint settings also refreshes quotes. Opening a plan and changing a buy choice use the saved quotes. [Janice API documentation](https://janice.e-351.com/api/rest/docs/index.html)
+
+**Production fees** shows the estimated **CCP / NPC fees** and **Facility owner tax** for the plan. Each production step’s installation fee details show the same split for its jobs. The planner rounds the player-owned facility tax down per job. The CCP / NPC share is the rest of the rounded installation fee, including the system fee, SCC surcharge, any Alpha clone tax and any NPC station tax. Older plans with only a saved total need a refresh to estimate the split. [CCP’s job fee and wallet breakdown](https://www.eveonline.com/news/view/viridian-expansion-notes#Tax%20Reforms)
 
 **Planned surplus** shows the extra units that whole production runs leave after covering every planned target and dependent job. Expand the item list for quantities and estimated Jita buy and sell values. The production cost includes all planned runs.
 
