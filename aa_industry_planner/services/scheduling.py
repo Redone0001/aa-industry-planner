@@ -101,6 +101,32 @@ class StepWork:
         return None
 
 
+def _material_inputs(step, materials):
+    recipe = step.details.get("recipe") or {}
+    context = step.details.get("context") or {}
+    efficiency = Decimal(str(context.get("material_multiplier", "1")))
+    if step.activity == "manufacturing":
+        efficiency *= 1 - Decimal(str(context.get("me", 0))) / 100
+    base = {int(tid): amount for tid, amount in (recipe.get("materials") or {}).items()}
+    return (
+        {tid: base[tid] for tid in materials.keys() & base.keys()},
+        {tid: amount for tid, amount in materials.items() if tid not in base},
+        efficiency,
+    )
+
+
+def job_materials(step, runs):
+    """Estimate the material draw for the actual installed batch size."""
+    materials = {int(tid): amount for tid, amount in step.details.get("materials", {}).items()}
+    base, legacy, efficiency = _material_inputs(step, materials)
+    total_runs = max(1, step.runs)
+    return {
+        tid: material_quantity(amount, runs, efficiency) for tid, amount in base.items()
+    } | {
+        tid: (amount * runs + total_runs - 1) // total_runs for tid, amount in legacy.items()
+    }
+
+
 def prepare_step(step, needed, consumed, materials):
     recipe = step.details.get("recipe") or {}
     context = step.details.get("context") or {}
@@ -116,16 +142,14 @@ def prepare_step(step, needed, consumed, materials):
         batches[cap] = full
     if tail:
         batches[tail] = 1
-    efficiency = Decimal(str(context.get("material_multiplier", "1")))
     per_run = Decimal(str(recipe.get("seconds", 0))) * Decimal(
         str(context.get("time_multiplier", "1"))
     )
     if step.activity == "manufacturing":
-        efficiency *= 1 - Decimal(str(context.get("me", 0))) / 100
         per_run *= 1 - Decimal(str(context.get("te", 0))) / 100
     if per_run <= 0:
         per_run = Decimal(str(step.details.get("estimated_seconds", 0))) / max(1, step.runs)
-    base = {int(tid): amount for tid, amount in (recipe.get("materials") or {}).items()}
+    base, legacy, efficiency = _material_inputs(step, materials)
     return StepWork(
         step=step,
         needed=needed,
@@ -136,13 +160,10 @@ def prepare_step(step, needed, consumed, materials):
         pending_runs=runs,
         batches=batches,
         batch_inputs={
-            size: {
-                tid: material_quantity(base[tid], size, efficiency)
-                for tid in materials.keys() & base.keys()
-            }
+            size: {tid: material_quantity(amount, size, efficiency) for tid, amount in base.items()}
             for size in batches
         },
-        legacy_inputs={tid: amount for tid, amount in materials.items() if tid not in base},
+        legacy_inputs=legacy,
     )
 
 
@@ -197,15 +218,29 @@ def remaining_work(
             if target_demand is None
             else min(step.output_quantity, demand[tid])
         )
-        row = work[tid] = prepare_step(step, needed, consumed[tid], materials[tid])
+        awaiting_delivery = (
+            sum(a.quantity for a in step.allocations.all() if a.job.status == "ready")
+            if consumed[tid] and step.completed_quantity
+            else 0
+        )
+        spent = min(consumed[tid], max(0, step.completed_quantity - awaiting_delivery))
+        row = work[tid] = prepare_step(step, needed, spent, materials[tid])
         remaining = row.remaining_inputs()
+        # A skipped batch did not use any inputs. Compare installed output with the full
+        # saved step, independent of demand removed by work installed further downstream.
+        uninstalled = (
+            prepare_step(step, step.output_quantity, 0, materials[tid]).remaining_inputs()
+            if (step.completed_quantity or step.ongoing_quantity)
+            and materials[tid].keys() & by_type.keys()
+            else materials[tid]
+        )
         for child, original in materials[tid].items():
             if child not in by_type:
                 continue
             future = remaining.get(child, 0)
             # Installed downstream jobs use their original stock allocation first.
             # Neither that stock nor upstream output already used is available again.
-            used = max(0, original - future)
+            used = max(0, original - uninstalled.get(child, 0))
             from_stock = min(used, stock[child, tid])
             if stock_consumption is not None:
                 from_stock = min(from_stock, stock_consumption.get(tid, {}).get(child, 0))

@@ -103,6 +103,10 @@ def assets_at_locations(sources, known_locations):
             yield row, location
 
 
+def manual_stock_at_locations(sources, known_locations):
+    return ManualStock.objects.filter(source__in=sources, facility__structure_id__in=known_locations)
+
+
 def stock_at_locations(sources, known_locations, assets):
     if not known_locations:
         return {}
@@ -110,9 +114,7 @@ def stock_at_locations(sources, known_locations, assets):
     for row, location in assets:
         if location in known_locations and not row["is_blueprint_copy"]:
             totals[row["type_id"]][location] += row["quantity"]
-    manual = ManualStock.objects.filter(
-        source__in=sources, facility__structure_id__in=known_locations
-    )
+    manual = manual_stock_at_locations(sources, known_locations)
     for row in manual.values("item_type_id", "facility__structure_id", "quantity"):
         totals[row["item_type_id"]][row["facility__structure_id"]] += row["quantity"]
     return {tid: dict(amounts) for tid, amounts in totals.items()}

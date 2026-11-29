@@ -98,6 +98,7 @@ from .services.planning import refresh_plan as refresh_production_plan
 from .services.presentation import (
     fee_presentation,
     plan_buy_inputs,
+    plan_input_stock,
     plan_materials,
     plan_progress,
     plan_views,
@@ -319,6 +320,7 @@ def _plan_page(request, production, settings_form=None, blueprints_formset=None)
         | blueprint_locations
         | {loc for _, loc in formula_keys}
         | blueprint_sites.keys()
+        | transfer_names.keys()
     )
     job_sources = authorized_sources(request.user)
     sources = job_sources.filter(include_in_planning=True)
@@ -394,7 +396,20 @@ def _plan_page(request, production, settings_form=None, blueprints_formset=None)
     )
 
     display_snapshot = dict(snapshot, nodes=nodes)
-    remaining, step_inputs = plan_materials(display_snapshot, steps, production.calculated_at)
+    buy_stock = (
+        plan_input_stock(
+            sources, transfer_names, assets, allocations, asset_dates, production.calculated_at
+        )
+        if transfer_names and "inventory_locations" in snapshot and not production.archived
+        else None
+    )
+    remaining, step_inputs = plan_materials(
+        display_snapshot,
+        steps,
+        production.calculated_at,
+        buy_stock=buy_stock,
+        stock_names=transfer_names,
+    )
     annotate_steps(
         steps,
         stock_at_locations(sources, locations.names, assets),
@@ -634,7 +649,7 @@ def inventory(request):
                 item_type=form.cleaned_data["item_type"],
                 facility=form.cleaned_data["facility"],
                 location=form.cleaned_data["location"],
-                defaults={"quantity": form.cleaned_data["quantity"]},
+                defaults={"quantity": form.cleaned_data["quantity"], "declared_at": timezone.now()},
             )
             if editing_stock and editing_stock.pk != saved.pk:
                 editing_stock.delete()

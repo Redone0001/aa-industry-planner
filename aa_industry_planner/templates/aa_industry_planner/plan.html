@@ -82,7 +82,7 @@
   <div class="aip-actions"><button class="btn aip-copy-buy btn-sm" type="button" data-copy-multibuy {% if not inputs %}disabled{% endif %}>Copy buy all</button><button class="btn btn-outline-warning btn-sm" type="button" data-copy-multibuy="unchecked" {% if not inputs %}disabled{% endif %}>Copy unchecked</button>
   {% for key, label, available in copy_categories %}<button class="btn btn-outline-secondary btn-sm" type="button" data-copy-multibuy="{{ key }}" {% if not available %}disabled{% endif %}>Copy {{ label }}</button>{% endfor %}</div>
   {% include 'aa_industry_planner/gas_multibuy.html' %}
-  {% if inputs and plan.use_inventory and not plan.archived %}<p class="form-text">Refresh the plan after moving stock or buying inputs.</p>{% endif %}
+  {% if inputs and plan.use_inventory and not plan.archived %}<p class="form-text">The list uses linked jobs and the latest imported or declared stock. Refresh the plan to recalculate which steps are needed.</p>{% endif %}
   <p data-copy-status role="status" class="form-text"></p>
   <div class="table-responsive">
     <table class="table table-hover align-middle mb-0">

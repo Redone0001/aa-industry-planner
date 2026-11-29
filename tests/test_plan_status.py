@@ -430,13 +430,12 @@ def test_plan_only_counts_inputs_for_unstarted_batches(
     stock.save(update_fields=["quantity"])
     refresh_plan(user, plan.pk)
     page = client.get(url)
-    assert page.context["multibuy"] == "Raw input 3\nShared material 3"
+    assert page.context["multibuy"] == "Raw input 2\nShared material 3"
     graph = {node["id"]: node for node in page.context["dependency_graph"]["nodes"]}
-    assert graph[5]["required"] == 5 and graph[5]["stock"] == 2
-    assert [pile["quantity"] for pile in graph[5]["stock_locations"]] == [2]
+    assert graph[5]["required"] == 5 and graph[5]["stock"] == 3
+    assert sum(pile["quantity"] for pile in graph[5]["stock_locations"]) == 3
 
-    job.runs = 2
-    job.save(update_fields=["runs"])
+    make_job(user, source, job_id=124, blueprint_type_id=102, product_type_id=2, runs=1)
     page = client.get(url)
     branches = {branch["item"]["id"]: branch for branch in page.context["tree"]["children"]}
     assert branches[2]["item"]["ongoing"] == 100 and branches[2]["item"]["output"] == 0
@@ -450,13 +449,13 @@ def test_plan_only_counts_inputs_for_unstarted_batches(
     step = next(step for step in page.context["steps"] if step.item_type_id == 2)
     step_html = page.content.split(f'id="step-{step.position}"'.encode(), 1)[1]
     assert b"No materials still required for this step." in step_html.split(b"</details>", 1)[0]
-    assert page.context["multibuy"] == "Raw input 3"
+    assert page.context["multibuy"] == "Raw input 2"
     assert [row["type_id"] for row in page.context["buy_inputs"]] == [5]
-    assert b'data-buy-line="Raw input 3"' in page.content
+    assert b'data-buy-line="Raw input 2"' in page.content
 
     job.status = "ready"
     job.save(update_fields=["status"])
-    assert client.get(url).context["multibuy"] == "Raw input 3"
+    assert client.get(url).context["multibuy"] == "Raw input 2"
 
     make_job(user, source, job_id=456, runs=1, status="delivered")
     page = client.get(url)
@@ -465,6 +464,85 @@ def test_plan_only_counts_inputs_for_unstarted_batches(
     assert b"All input materials are covered." in page.content
     plan.refresh_from_db()
     assert plan.snapshot["nodes"]["5"]["required"] == 7
+
+
+def test_buy_list_rechecks_assets_without_deducting_installed_inputs_twice(
+    user, source, types, client, assigned_facility
+):
+    add_recipe(types, 1, {5: 10})
+    plan = create_plan(user, 1, 2, default_me=0)
+    client.force_login(user)
+    url = reverse("aa_industry_planner:plan", args=[plan.pk])
+    assert client.get(url).context["multibuy"] == "Raw input 20"
+
+    asset = Asset.objects.create(
+        source=source, item_id=42, type_id=5, location_id=assigned_facility.structure_id, quantity=16
+    )
+    source.assets_modified_at = timezone.now()
+    source.save(update_fields=["assets_modified_at"])
+    job = make_job(user, source, runs=1)
+    # The latest imported pile still includes the ten units installed in this job.
+    before = client.get(url)
+    assert before.context["multibuy"] == "Raw input 4"
+    assert b'data-buy-line="Raw input 4"' in before.content
+
+    job.status = "paused"
+    job.save(update_fields=["status"])
+    asset.quantity = 6
+    asset.save(update_fields=["quantity"])
+    source.assets_modified_at = job.start_date + timezone.timedelta(seconds=1)
+    source.save(update_fields=["assets_modified_at"])
+    assert client.get(url).context["multibuy"] == "Raw input 4"
+
+    asset.quantity = 10
+    asset.save(update_fields=["quantity"])
+    assert client.get(url).context["multibuy"] == ""
+    plan.refresh_from_db()
+    assert plan.refreshed_at is None and plan.snapshot["nodes"]["5"]["from_stock"] == 0
+
+
+def test_declaring_stock_after_installation_covers_the_remaining_batch(
+    user, source, types, client, assigned_facility
+):
+    add_recipe(types, 1, {5: 10})
+    plan = create_plan(user, 1, 2, default_me=0)
+    client.force_login(user)
+    inventory = reverse("aa_industry_planner:inventory")
+    url = reverse("aa_industry_planner:plan", args=[plan.pk])
+    declaration = dict(item_type="5 · Raw input", facility=assigned_facility.pk, quantity=10)
+    assert client.post(inventory, declaration).status_code == 302
+    make_job(user, source, runs=1)
+    assert client.get(url).context["multibuy"] == "Raw input 10"
+    # The user confirms another ten units are now on hand after starting the first job.
+    assert client.post(inventory, declaration).status_code == 302
+    assert client.get(url).context["multibuy"] == ""
+
+
+def test_skipping_an_unstarted_branch_does_not_discard_its_shared_input_jobs(user, source, types, client):
+    add_recipe(types, 1, {2: 1})
+    add_recipe(types, 2, {4: 2})
+    add_recipe(types, 3, {4: 1})
+    add_recipe(types, 4, {5: 10})
+    plan = create_plan_for_targets(user, {1: 1, 3: 1}, use_inventory=False, default_me=0)
+    make_job(user, source, runs=1)
+    make_job(user, source, job_id=124, blueprint_type_id=104, product_type_id=4, runs=1, status="delivered")
+    client.force_login(user)
+    page = client.get(reverse("aa_industry_planner:plan", args=[plan.pk]))
+    # The first target is already in a job. Its skipped component production never used
+    # the shared output, which is available to the second target.
+    assert page.context["multibuy"] == ""
+
+
+def test_undelivered_intermediate_job_can_cover_inputs_for_the_unstarted_batch(
+    user, source, types, client
+):
+    add_recipe(types, 1, {2: 1})
+    add_recipe(types, 2, {5: 10})
+    plan = create_plan(user, 1, 2, use_inventory=False, default_me=0)
+    make_job(user, source, runs=1)
+    make_job(user, source, job_id=124, blueprint_type_id=102, product_type_id=2, runs=1, status="ready")
+    client.force_login(user)
+    assert client.get(reverse("aa_industry_planner:plan", args=[plan.pk])).context["multibuy"] == ""
 
 
 def test_partly_finished_step_needs_only_materials_for_remaining_runs(

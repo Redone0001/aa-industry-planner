@@ -462,6 +462,7 @@ class ManualStock(models.Model):
     quantity = models.PositiveBigIntegerField(default=0)
     facility = models.ForeignKey(Facility, null=True, blank=True, on_delete=models.SET_NULL)
     location = models.CharField(max_length=200, blank=True)
+    declared_at = models.DateTimeField(null=True, blank=True, editable=False)
 
     class Meta:
         constraints = [

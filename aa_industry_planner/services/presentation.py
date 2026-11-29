@@ -4,8 +4,17 @@ from collections import Counter, defaultdict, deque
 
 from django.utils.dateparse import parse_datetime
 
+from aa_industry_planner.engine import allocate_location_stock, locate_stock_elsewhere
+
 from .costs import installation_fee_recipients
-from .scheduling import remaining_work, saved_targets, stock_consumption_since, target_production
+from .inventory import manual_stock_at_locations
+from .scheduling import (
+    job_materials,
+    remaining_work,
+    saved_targets,
+    stock_consumption_since,
+    target_production,
+)
 
 NODE_WIDTH = 240
 NODE_HEIGHT = 136
@@ -70,16 +79,85 @@ def remaining_piles(piles, quantity, used=0):
     return remaining
 
 
-def remaining_inventory(node, demand, stock_consumption):
+def plan_input_stock(sources, locations, assets, allocations, asset_dates, calculated_at):
+    """Use current stock and account for installs newer than a cached asset snapshot."""
+    declared = defaultdict(Counter)
+    declarations = manual_stock_at_locations(sources, locations).values_list(
+        "item_type_id", "facility__structure_id", "declared_at", "quantity"
+    )
+    for tid, location, timestamp, quantity in declarations:
+        declared[tid, location][timestamp or calculated_at] += quantity
+    imported = defaultdict(Counter)
+    for asset, location in assets:
+        if location in locations and not asset["is_blueprint_copy"]:
+            imported[asset["source_id"], location][asset["type_id"]] += asset["quantity"]
+
+    for allocation in sorted(allocations, key=lambda a: a.job.start_date):
+        job = allocation.job
+        if not allocation.quantity or job.source_id not in asset_dates:
+            continue
+        source_id = job.corporation_asset_source_id or job.source_id
+        asset_date = asset_dates.get(source_id)
+        if asset_date and job.start_date <= asset_date:
+            continue
+        # If ESI has no copy timestamp, treat its inventory as current at plan calculation.
+        piles = (
+            imported[source_id, job.facility_id]
+            if job.start_date > (asset_date or calculated_at)
+            else Counter()
+        )
+        for tid, amount in job_materials(allocation.step, job.runs).items():
+            used = min(amount, piles[tid])
+            piles[tid] -= used
+            remaining = amount - used
+            declared_piles = declared.get((tid, job.facility_id), {})
+            for timestamp in sorted(declared_piles):
+                if not remaining or timestamp >= job.start_date:
+                    break
+                used = min(remaining, declared_piles[timestamp])
+                declared_piles[timestamp] -= used
+                remaining -= used
+
+    stock = defaultdict(Counter)
+    for (tid, location), amounts in declared.items():
+        stock[tid][location] += sum(amounts.values())
+    for (_, location), piles in imported.items():
+        for tid, quantity in piles.items():
+            stock[tid][location] += quantity
+    return stock
+
+
+def remaining_inventory(node, demand, stock_consumption, *, stock=None, stock_names=None):
+    if not demand:
+        return
     requirements = node.get("inventory_requirements", [])
     if not requirements:
         # Older plans saved one pooled stock allocation per item.
         demand = {None: sum(demand.values())}
         stock_consumption = {None: sum(stock_consumption.values())}
         requirements = [dict(consumer_id=None, from_stock=node["from_stock"])]
-
-    names = {pile["location_id"]: pile["name"] for pile in node.get("stock_locations", [])}
-    visible = {pile["location_id"]: pile["name"] for pile in node.get("stock_elsewhere", [])}
+        stock = None
+    if stock is not None:
+        # Reallocate what is on hand across all unstarted consumers of this material.
+        requirements = [
+            dict(
+                row,
+                quantity=demand[row["consumer_id"]],
+                location_ids=list(stock_names.keys() & set(row["location_ids"])),
+                from_stock=0,
+                allocations={},
+                elsewhere={},
+            )
+            for row in requirements
+            if row["consumer_id"] in demand
+        ]
+        allocate_location_stock(requirements, stock)
+        locate_stock_elsewhere(requirements, stock)
+        names = visible = stock_names
+        stock_consumption = {}
+    else:
+        names = {pile["location_id"]: pile["name"] for pile in node.get("stock_locations", [])}
+        visible = {pile["location_id"]: pile["name"] for pile in node.get("stock_elsewhere", [])}
     for row in requirements:
         consumer = row["consumer_id"]
         future = demand.get(consumer, 0)
@@ -117,7 +195,7 @@ def remaining_inventory(node, demand, stock_consumption):
         )
 
 
-def plan_materials(snapshot, steps, calculated_at):
+def plan_materials(snapshot, steps, calculated_at, *, buy_stock=None, stock_names=None):
     """Project the saved plan onto the work that still needs to start."""
     consumed = stock_consumption_since(steps, calculated_at)
     work, _ = remaining_work(
@@ -144,7 +222,12 @@ def plan_materials(snapshot, steps, calculated_at):
     remaining = {}
     for key, node in snapshot.get("nodes", {}).items():
         tid = int(key)
-        rows = list(remaining_inventory(node, demand[tid], stock_consumption[tid]))
+        stock = buy_stock.get(tid, {}) if buy_stock is not None and not node["runs"] else None
+        rows = list(
+            remaining_inventory(
+                node, demand[tid], stock_consumption[tid], stock=stock, stock_names=stock_names
+            )
+        )
         for consumer, row in rows:
             if consumer is not None:
                 step_inputs[consumer].append(row)
