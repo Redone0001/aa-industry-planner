@@ -1,0 +1,31 @@
+<section class="aip-panel card" id="planning-defaults" aria-labelledby="planning-defaults-heading">
+  <h3 class="h5" id="planning-defaults-heading">Planning defaults</h3>
+  <p class="aip-config-description">Enter time multipliers for your skills and implants. For example, 0.8 means 80% of base job duration. Facility and blueprint bonuses apply separately.</p>
+  <form method="post" action="{% url 'aa_industry_planner:configuration' %}#planning-defaults">
+    {% csrf_token %}<input type="hidden" name="form" value="preferences">
+    {{ prefs_form.non_field_errors }}
+    <div class="aip-config-grid">
+      <section class="aip-config-group" aria-labelledby="defaults-manufacturing">
+        <h4 class="h6 aip-config-activity" id="defaults-manufacturing"><i class="fa-solid fa-industry" aria-hidden="true"></i>Manufacturing</h4>
+        {% include 'aa_industry_planner/form_field.html' with field=prefs_form.manufacturing_time_multiplier %}
+        <p class="form-text mb-0">Set manufacturing runs per job for each blueprint in a production plan.</p>
+      </section>
+      <section class="aip-config-group" aria-labelledby="defaults-reaction">
+        <h4 class="h6 aip-config-activity" id="defaults-reaction"><i class="fa-solid fa-flask" aria-hidden="true"></i>Reactions</h4>
+        {% include 'aa_industry_planner/form_field.html' with field=prefs_form.reaction_time_multiplier %}
+        <div class="aip-config-grid aip-config-thresholds">
+          {% include 'aa_industry_planner/form_field.html' with field=prefs_form.reaction_runs %}
+          {% include 'aa_industry_planner/form_field.html' with field=prefs_form.reaction_hours %}
+        </div>
+      </section>
+    </div>
+    <div class="aip-config-shared">
+      <h4 class="h6">Shared defaults</h4>
+      <div class="aip-config-grid">
+        {% include 'aa_industry_planner/form_field.html' with field=prefs_form.gas_decompression_yield %}
+        {% include 'aa_industry_planner/form_field.html' with field=prefs_form.alpha_clone_tax %}
+      </div>
+    </div>
+    <button class="btn btn-primary">Save planning defaults</button>
+  </form>
+</section>

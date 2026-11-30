@@ -194,6 +194,7 @@ class PolicyForm(StyledFormMixin, forms.ModelForm):
     class Meta:
         model = ItemPolicy
         fields = ["item_type", "buy", "blueprint_type"]
+        labels = {"buy": "Buy or import this item"}
 
 
 class WatchForm(StyledFormMixin, forms.ModelForm):
@@ -245,7 +246,7 @@ class AssignmentForm(StyledFormMixin, forms.ModelForm):
     class Meta:
         model = FacilityAssignment
         fields = ["activity", "bonus_family", "service"]
-        labels = {"bonus_family": "Industry bonus family"}
+        labels = {"bonus_family": "Industry bonus family", "service": "Facility service"}
         widgets = {
             "activity": forms.Select(attrs={"data-assignment-activity": "true"}),
             "bonus_family": AssignmentScopeSelect(attrs={"data-assignment-family": "true"}),
@@ -291,12 +292,16 @@ class PreferencesForm(StyledFormMixin, forms.ModelForm):
     class Meta:
         model = UserPreferences
         labels = {
-            "reaction_runs": "Max reaction runs per job",
-            "reaction_hours": "Max reaction duration (hours)",
+            "manufacturing_time_multiplier": "Job time multiplier",
+            "reaction_time_multiplier": "Job time multiplier",
+            "reaction_runs": "Max runs per job",
+            "reaction_hours": "Max job duration (hours)",
+            "alpha_clone_tax": "Alpha clone tax rate",
         }
         help_texts = {
-            "reaction_runs": "A maximum, not a production target. The final job uses only the remaining required runs.",
-            "reaction_hours": "Optional maximum job duration, converted to whole runs. Overrides the run-count limit.",
+            "reaction_runs": "The final job uses only the remaining runs.",
+            "reaction_hours": "Optional. Overrides the run limit and rounds down to whole runs.",
+            "alpha_clone_tax": "Enter a fraction. For example, 0.0025 means 0.25%.",
         }
         fields = [
             "reaction_runs",
@@ -332,23 +337,18 @@ class OperationsForm(StyledFormMixin, forms.ModelForm):
             "sync_error_grace_minutes",
         ]
         labels = {
-            "manufacturing_slots": "Manufacturing slots (total)",
-            "reaction_slots": "Reaction slots (total)",
-            "manufacturing_min_active": "Warn below this many active manufacturing jobs",
-            "reaction_min_active": "Warn below this many active reaction jobs",
-            "manufacturing_max_idle": "Warn above this many idle manufacturing slots",
-            "reaction_max_idle": "Warn above this many idle reaction slots",
+            "manufacturing_slots": "Total slots",
+            "reaction_slots": "Total slots",
+            "manufacturing_min_active": "Warn below (active jobs)",
+            "reaction_min_active": "Warn below (active jobs)",
+            "manufacturing_max_idle": "Warn above (idle slots)",
+            "reaction_max_idle": "Warn above (idle slots)",
             "sync_error_grace_minutes": "ESI error grace period (minutes)",
         }
         help_texts = {
-            "manufacturing_slots": "Total across your characters. 0 leaves new manufacturing work unscheduled.",
-            "reaction_slots": "Total across your characters. 0 leaves new reaction work unscheduled.",
+            "manufacturing_slots": "Set to 0 to leave new manufacturing jobs unscheduled.",
+            "reaction_slots": "Set to 0 to leave new reaction jobs unscheduled.",
             "sync_error_grace_minutes": "Retry temporary import errors for this long before marking the source failed and notifying you. 0 reports immediately. Revoked access still requires immediate reconnection.",
-            **{
-                f"{activity}_{threshold}": "Leave blank to disable this warning. Paused jobs occupy slots but are not active."
-                for activity in ["manufacturing", "reaction"]
-                for threshold in ["min_active", "max_idle"]
-            },
         }
 
     def clean_sidebar_slot_badge(self):

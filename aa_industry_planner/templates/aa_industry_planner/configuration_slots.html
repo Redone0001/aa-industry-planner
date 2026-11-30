@@ -1,0 +1,35 @@
+<section class="aip-panel card" id="production-slots" aria-labelledby="production-slots-heading">
+  <h3 class="h5" id="production-slots-heading">Production slots</h3>
+  <p class="aip-config-description">Set your total slots across all characters and choose when to receive low-usage warnings.</p>
+
+  {% if not capacity.fresh %}
+    <div class="alert alert-warning py-2" role="status">
+      <i class="fa-solid fa-triangle-exclamation me-1" aria-hidden="true"></i>
+      Slot warnings pause until every connected <a class="alert-link" href="#esi-sources">ESI source</a> has a successful job import from the past 30 minutes.
+    </div>
+  {% endif %}
+
+  <form method="post" action="{% url 'aa_industry_planner:configuration' %}#production-slots">
+    {% csrf_token %}<input type="hidden" name="form" value="operations">
+    {{ operations_form.non_field_errors }}
+    <div class="aip-config-grid">
+      {% include 'aa_industry_planner/configuration_slot_activity.html' with status=capacity.rows.0 slots=operations_form.manufacturing_slots min_active=operations_form.manufacturing_min_active max_idle=operations_form.manufacturing_max_idle icon='fa-industry' only %}
+      {% include 'aa_industry_planner/configuration_slot_activity.html' with status=capacity.rows.1 slots=operations_form.reaction_slots min_active=operations_form.reaction_min_active max_idle=operations_form.reaction_max_idle icon='fa-flask' only %}
+    </div>
+    <div class="aip-config-shared">
+      <h4 class="h6">Shared monitoring</h4>
+      <div class="aip-config-grid">
+        {% include 'aa_industry_planner/form_field.html' with field=operations_form.sidebar_slot_badge %}
+        {% include 'aa_industry_planner/form_field.html' with field=operations_form.sync_error_grace_minutes %}
+      </div>
+    </div>
+    <div class="aip-actions">
+      <button class="btn btn-primary">Save slots &amp; monitoring</button>
+      <a href="{% url 'aa_industry_planner:notifications' %}">Notification preferences</a>
+    </div>
+  </form>
+  <details class="aip-config-help form-text mt-3">
+    <summary>How slots and warnings are counted</summary>
+    <p class="mt-2 mb-0">Counts include jobs installed by your characters, including corporation jobs. Paused jobs occupy slots. Idle slots include jobs ready to deliver. Each warning fires once until usage recovers. The planner checks after successful imports and during its scheduled inventory checks.</p>
+  </details>
+</section>

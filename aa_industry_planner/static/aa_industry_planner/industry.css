@@ -109,14 +109,82 @@
 .aip .errorlist { color: var(--bs-danger); list-style: none; padding: 0; font-size: .875rem; }
 .aip form > .form-label:not(:first-child) { margin-top: .75rem; }
 .aip form > .form-select + .btn { margin-top: .75rem; }
-.aip-policy-form {
+
+.aip-config { container-type: inline-size; }
+.aip-config-heading { margin-bottom: 1.25rem; }
+.aip-config-nav { gap: .25rem .5rem; border-bottom: 1px solid var(--bs-border-color); }
+.aip-config-nav .nav-link { padding: .5rem .75rem; }
+.aip-config > section { scroll-margin-top: 1rem; }
+.aip-config-description { color: var(--bs-secondary-color, var(--bs-body-color)); max-width: 76ch; }
+.aip-config-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(150px, 1fr));
-  gap: 0 1.25rem;
-  align-items: center;
-  margin-bottom: 1.5rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 21rem), 1fr));
+  gap: .75rem 1rem;
 }
-.aip-policy-form > .btn { justify-self: start; align-self: center; }
+.aip-config-grid > div { min-width: 0; }
+.aip-config-grid-three { grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); }
+.aip-config-thresholds { grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); }
+.aip-config-group {
+  min-width: 0;
+  padding: 1rem;
+  border: 1px solid var(--bs-border-color);
+  border-radius: var(--bs-border-radius);
+  overflow-wrap: anywhere;
+}
+.aip-config-group fieldset { min-width: 0; }
+.aip-config-group .aip-config-thresholds > :last-child { margin-bottom: .5rem !important; }
+.aip-config-activity { display: flex; align-items: center; gap: .6rem; margin-bottom: .85rem; }
+.aip-config-activity i {
+  display: grid;
+  width: 2rem;
+  height: 2rem;
+  place-items: center;
+  border-radius: var(--bs-border-radius);
+  background: var(--bs-tertiary-bg, var(--bs-body-bg));
+}
+.aip-config-counts {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: .5rem;
+  padding: .65rem .75rem;
+  border-radius: var(--bs-border-radius);
+  background: var(--bs-tertiary-bg, var(--bs-body-bg));
+}
+.aip-config-counts dt { font-size: .8rem; font-weight: 500; }
+.aip-config-counts dd { margin: 0; font-size: 1.3rem; font-variant-numeric: tabular-nums; }
+.aip-config-shared { margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--bs-border-color); }
+.aip-config-help summary { cursor: pointer; width: fit-content; color: var(--bs-link-color); }
+.aip-config-assignment,
+.aip-config-source-heading { display: flex; justify-content: space-between; align-items: center; gap: .5rem 1rem; }
+.aip-config-assignment + .aip-config-assignment {
+  margin-top: .65rem;
+  padding-top: .65rem;
+  border-top: 1px solid var(--bs-border-color);
+}
+.aip-config-source-heading { padding-block: .75rem; border-block: 1px solid var(--bs-border-color); }
+.aip-config-source-heading,
+.aip-config .aip-source { flex-wrap: wrap; }
+.aip-config-storage-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 12rem;
+  gap: .5rem 1rem;
+  align-items: center;
+  padding-block: .75rem;
+  border-top: 1px solid var(--bs-border-color);
+  overflow-wrap: anywhere;
+}
+.aip-config-storage-activities {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .5rem;
+  min-width: 0;
+}
+.aip-config #item-policies .table th[scope="row"] { white-space: normal; }
+
+@container (max-width: 52rem) {
+  .aip-config-storage-row { grid-template-columns: minmax(0, 1fr); }
+  .aip-config-storage-activities { width: min(100%, 22rem); }
+}
 
 .aip-empty {
   grid-column: 1 / -1;
@@ -414,7 +482,6 @@
 
 @media (max-width: 1100px) {
   .aip-two-col { grid-template-columns: 1fr; }
-  .aip-policy-form { grid-template-columns: repeat(2, minmax(150px, 1fr)); }
 }
 
 @media (max-width: 600px) {
@@ -423,7 +490,6 @@
   .aip-section-heading,
   .aip-source { align-items: flex-start; flex-direction: column; }
   .aip-stats { grid-template-columns: 1fr; gap: .75rem; }
-  .aip-policy-form { grid-template-columns: 1fr; }
   .aip-panel { padding: 1rem; }
   .aip-tree-children { padding-left: .75rem; margin-left: .75rem; }
   .aip-footer { flex-wrap: wrap; }

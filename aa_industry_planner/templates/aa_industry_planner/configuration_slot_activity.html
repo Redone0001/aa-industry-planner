@@ -1,0 +1,21 @@
+<section class="aip-config-group" aria-labelledby="slots-{{ status.activity }}">
+  <h4 class="h6 aip-config-activity" id="slots-{{ status.activity }}">
+    <i class="fa-solid {{ icon }}" aria-hidden="true"></i>{{ status.label }}
+  </h4>
+  <dl class="aip-config-counts">
+    <div><dt>Active</dt><dd>{{ status.active }}</dd></div>
+    <div><dt>Idle</dt><dd>{{ status.idle }}</dd></div>
+    <div><dt>Paused</dt><dd>{{ status.paused }}</dd></div>
+    <div><dt>Total</dt><dd>{{ status.slots }}</dd></div>
+  </dl>
+  {% include 'aa_industry_planner/form_field.html' with field=slots %}
+  <fieldset aria-describedby="slot-warnings-{{ status.activity }}">
+    <legend class="h6">Slot warnings</legend>
+    <p class="form-text mt-0 mb-2" id="slot-warnings-{{ status.activity }}">Leave either threshold blank to disable its warning.</p>
+    <div class="aip-config-grid aip-config-thresholds">
+      {% include 'aa_industry_planner/form_field.html' with field=min_active %}
+      {% include 'aa_industry_planner/form_field.html' with field=max_idle %}
+    </div>
+  </fieldset>
+  {% if status.ready %}<p class="form-text mb-0">{{ status.ready }} ready to deliver, counted as idle.</p>{% endif %}
+</section>

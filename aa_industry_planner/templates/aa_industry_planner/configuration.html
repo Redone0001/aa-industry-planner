@@ -1,48 +1,140 @@
 {% extends 'aa_industry_planner/base.html' %}
 {% block industry_content %}
-{% include 'aa_industry_planner/source_summary.html' with source_management=True %}
-{% include 'aa_industry_planner/source_connections.html' %}
-<section class="aip-panel card" id="production-slots">
-  <h2 class="h5">Production slots, warnings & sync</h2>
-  <p>Set your total slots across the characters you plan to use. Both warning conditions are optional and can be enabled together for each activity. Warnings appear in Notifications and use your existing Discord DM preference.</p>
-  <div class="aip-service-grid mb-3">{% for row in capacity.rows %}<div><h3 class="h6">{{ row.label }}</h3><p>{{ row.active }} active · {{ row.paused }} paused · {{ row.idle }} idle / {{ row.slots }} configured slots</p>{% if row.ready %}<small>{{ row.ready }} ready to deliver (included in idle)</small>{% endif %}</div>{% endfor %}</div>
-  {% if not capacity.fresh %}<p class="text-warning">Job imports are missing, have errors, or are over 30 minutes old. Slot warnings wait for fresh imports from all connected sources.</p>{% endif %}
-  <form method="post">{% csrf_token %}<input type="hidden" name="form" value="operations"><div class="row">{% include 'aa_industry_planner/form_fields.html' with form=operations_form field_class='col-md-6' %}</div><button class="btn btn-primary">Save slots & monitoring</button></form>
-  <p class="form-text mt-3 mb-0">Counts include manufacturing and reaction jobs installed by your owned characters, including corporation jobs and jobs outside this plan. Idle means not producing and includes jobs ready for delivery. Paused jobs occupy a slot and are counted separately. Alerts fire once per low-usage episode and rearm after recovery. Your existing inventory-target evaluation task checks thresholds every 10 minutes; successful imports also check them.</p>
-</section>
-<div class="aip-two-col">
-  <section class="aip-panel card">
-    <h2 class="h5">Assign industry locations</h2>
-    <p>Assign locations by the families used for industry rig bonuses: ships, components, equipment, or reaction products. Leave the family empty for a catch-all. Specific families override a broader Ships assignment and the catch-all. Legacy group entries keep their existing overrides until removed.</p>
-    <form method="post" data-industry-assignment>{% csrf_token %}<input type="hidden" name="form" value="assignment">{% include 'aa_industry_planner/form_fields.html' with form=assignment_form %}<button class="btn btn-primary">Save location</button></form>
-    {% for assignment in assignments %}<div class="aip-source"><div><strong>{{ assignment.get_activity_display }} · {{ assignment.scope_label }}</strong><small>{{ assignment.service }}</small></div><form method="post" action="{% url 'aa_industry_planner:delete_assignment' assignment.pk %}">{% csrf_token %}<button class="btn btn-link btn-sm">Remove</button></form></div>{% endfor %}
+<div class="aip-config">
+  <header class="aip-config-heading">
+    <h2 class="h4 mb-2">Configuration</h2>
+    <nav class="aip-config-nav nav" aria-label="Configuration sections">
+      <a class="nav-link" href="#production-slots">Production slots</a>
+      <a class="nav-link" href="#planning-defaults">Planning defaults</a>
+      <a class="nav-link" href="#industry-locations">Industry locations</a>
+      <a class="nav-link" href="#activity-storage">Activity storage</a>
+      <a class="nav-link" href="#item-policies">Item policies</a>
+      <a class="nav-link" href="#esi-sources">ESI sources</a>
+    </nav>
+  </header>
+
+  {% include 'aa_industry_planner/configuration_slots.html' %}
+  {% include 'aa_industry_planner/configuration_defaults.html' %}
+
+  <section class="aip-panel card" id="industry-locations" aria-labelledby="industry-locations-heading">
+    <h3 class="h5" id="industry-locations-heading">Industry locations</h3>
+    <p class="aip-config-description">Choose where jobs run. Use the catch-all for an activity’s default location, or assign a bonus family such as ships or components to a different facility.</p>
+    <form method="post" action="{% url 'aa_industry_planner:configuration' %}#industry-locations" data-industry-assignment>
+      {% csrf_token %}<input type="hidden" name="form" value="assignment">
+      {{ assignment_form.non_field_errors }}
+      <div class="aip-config-grid aip-config-grid-three">
+        {% include 'aa_industry_planner/form_field.html' with field=assignment_form.activity %}
+        {% include 'aa_industry_planner/form_field.html' with field=assignment_form.bonus_family %}
+        {% include 'aa_industry_planner/form_field.html' with field=assignment_form.service %}
+      </div>
+      <button class="btn btn-primary">Save assignment</button>
+    </form>
+    <div class="aip-config-grid mt-4">
+      {% for group in assignment_groups %}
+        <section class="aip-config-group" aria-labelledby="assignments-{{ group.activity }}">
+          <h4 class="h6" id="assignments-{{ group.activity }}">{{ group.label }}</h4>
+          {% for assignment in group.assignments %}
+            <div class="aip-config-assignment">
+              <div><strong>{{ assignment.scope_label }}</strong><small>{{ assignment.service }}</small></div>
+              <form method="post" action="{% url 'aa_industry_planner:delete_assignment' assignment.pk %}">
+                {% csrf_token %}
+                <button class="btn btn-link btn-sm" aria-label="Remove {{ group.label }} assignment for {{ assignment.scope_label }}">Remove</button>
+              </form>
+            </div>
+          {% empty %}
+            <p class="text-body-secondary mb-0">No locations assigned.</p>
+          {% endfor %}
+        </section>
+      {% endfor %}
+    </div>
+    <p class="form-text mt-3 mb-0">Specific families override broader assignments. Legacy group overrides apply until removed.</p>
   </section>
-  <section class="aip-panel card"><h2 class="h5">Batch & character defaults</h2><p>Reaction limits cap each job. A smaller final batch produces only the runs still needed; materials, time and installation fees use those actual runs. The duration limit overrides the run-count limit. Time multipliers represent your effective skill and implant bonuses, excluding facility and blueprint bonuses. Enter rates as fractions: 0.8 = 80%, 0.0025 = 0.25%.</p><form method="post">{% csrf_token %}<input type="hidden" name="form" value="preferences">{% include 'aa_industry_planner/form_fields.html' with form=prefs_form %}<button class="btn btn-primary">Save defaults</button></form></section>
+
+  <section class="aip-panel card" id="activity-storage" aria-labelledby="activity-storage-heading">
+    <h3 class="h5" id="activity-storage-heading">Activity storage</h3>
+    <p class="aip-config-description">Choose which activities can draw stock from each location. Refresh saved plans after changing storage.</p>
+    <form method="post" action="{% url 'aa_industry_planner:configuration' %}#activity-storage">
+      {% csrf_token %}<input type="hidden" name="form" value="save_storage_location">
+      {{ saved_location_form.non_field_errors }}
+      <div class="aip-config-grid">
+        {% include 'aa_industry_planner/form_field.html' with field=saved_location_form.location_id %}
+        {% include 'aa_industry_planner/form_field.html' with field=saved_location_form.name %}
+      </div>
+      <div class="aip-actions">
+        <button class="btn btn-primary">Save storage location</button>
+        <a href="{% url 'aa_industry_planner:connect_structure_lookup' %}">Authorize structure name lookup</a>
+      </div>
+    </form>
+    {{ storage_form.errors }}
+    <div class="mt-3">
+      {% for storage in storage_locations %}
+        <div class="aip-config-storage-row">
+          <div><strong>{{ storage.name }}</strong><small>#{{ storage.location_id|stringformat:'d' }}</small></div>
+          <fieldset class="aip-config-storage-activities">
+            <legend class="visually-hidden">Storage activities for {{ storage.name }}</legend>
+            <div class="form-check mb-0">
+              <input class="form-check-input" id="storage-manufacturing-{{ storage.location_id|stringformat:'d' }}" type="checkbox" name="manufacturing" form="storage-{{ storage.location_id|stringformat:'d' }}" {% if storage.manufacturing %}checked{% endif %}>
+              <label class="form-check-label" for="storage-manufacturing-{{ storage.location_id|stringformat:'d' }}">Manufacturing</label>
+            </div>
+            <div class="form-check mb-0">
+              <input class="form-check-input" id="storage-reaction-{{ storage.location_id|stringformat:'d' }}" type="checkbox" name="reaction" form="storage-{{ storage.location_id|stringformat:'d' }}" {% if storage.reaction %}checked{% endif %}>
+              <label class="form-check-label" for="storage-reaction-{{ storage.location_id|stringformat:'d' }}">Reactions</label>
+            </div>
+          </fieldset>
+          <div class="aip-actions">
+            <form id="storage-{{ storage.location_id|stringformat:'d' }}" method="post" action="{% url 'aa_industry_planner:set_activity_storage' storage.location_id %}">
+              {% csrf_token %}
+              <button class="btn btn-secondary btn-sm" aria-label="Save activities for {{ storage.name }}">Save activities</button>
+            </form>
+            {% if storage.saved_id %}
+              <form method="post" action="{% url 'aa_industry_planner:delete_saved_storage_location' storage.saved_id %}">
+                {% csrf_token %}
+                <button class="btn btn-link btn-sm" aria-label="Remove {{ storage.name }}">Remove</button>
+              </form>
+            {% endif %}
+          </div>
+        </div>
+      {% empty %}
+        <p class="text-body-secondary mb-0">No storage locations saved.</p>
+      {% endfor %}
+    </div>
+    <p class="form-text mt-3 mb-0">Stock drawn from storage may need hauling to the job location.</p>
+  </section>
+
+  <section class="aip-panel card" id="item-policies" aria-labelledby="item-policies-heading">
+    <h3 class="h5" id="item-policies-heading">Item policies</h3>
+    <p class="aip-config-description">Buy or import an item to stop its production chain, or choose a specific recipe. Set blueprint ME and TE in each production plan.</p>
+    <form method="post" action="{% url 'aa_industry_planner:configuration' %}#item-policies">
+      {% csrf_token %}<input type="hidden" name="form" value="policy">
+      {{ policy_form.non_field_errors }}
+      <div class="aip-config-grid">
+        {% include 'aa_industry_planner/form_field.html' with field=policy_form.item_type %}
+        {% include 'aa_industry_planner/form_field.html' with field=policy_form.blueprint_type %}
+      </div>
+      {% include 'aa_industry_planner/form_field.html' with field=policy_form.buy %}
+      <button class="btn btn-primary">Save item policy</button>
+    </form>
+    {% if policies %}
+      <div class="table-responsive mt-4">
+        <table class="table table-hover align-middle mb-0">
+          <thead><tr><th scope="col">Item</th><th scope="col">Supply</th><th scope="col">Recipe</th><th scope="col">Actions</th></tr></thead>
+          <tbody>
+            {% for policy in policies %}
+              <tr>
+                <th scope="row">{{ policy.item_type.name }}</th>
+                <td>{% if policy.buy %}<span class="badge text-bg-warning">Buy / import</span>{% else %}<span class="badge text-bg-secondary">Produce</span>{% endif %}</td>
+                <td>{{ policy.blueprint_type.name|default:'Automatic' }}</td>
+                <td><form method="post" action="{% url 'aa_industry_planner:delete_policy' policy.pk %}">{% csrf_token %}<button class="btn btn-link btn-sm" aria-label="Reset policy for {{ policy.item_type.name }}">Reset</button></form></td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <p class="text-body-secondary mt-3 mb-0">No item policies set. The planner uses available recipes.</p>
+    {% endif %}
+  </section>
+
+  {% include 'aa_industry_planner/source_connections.html' %}
 </div>
-<section class="aip-panel card" id="activity-storage">
-  <h2 class="h5">Activity storage</h2>
-  <p>Save locations you may use for storage, then choose which activities can draw stock from each one.</p>
-  <form method="post" action="{% url 'aa_industry_planner:configuration' %}#activity-storage">{% csrf_token %}<input type="hidden" name="form" value="save_storage_location">
-    <div class="row">{% include 'aa_industry_planner/form_fields.html' with form=saved_location_form field_class='col-md-6' %}</div>
-    <div class="aip-actions mb-3"><button class="btn btn-primary">Save location</button><a href="{% url 'aa_industry_planner:connect_structure_lookup' %}">Authorize structure name lookup</a></div>
-  </form>
-  {{ storage_form.errors }}
-  <div class="table-responsive"><table class="table table-sm align-middle">
-    <thead><tr><th scope="col">Location</th><th scope="col">Manufacturing storage</th><th scope="col">Reaction storage</th><th scope="col">Actions</th></tr></thead>
-    <tbody>{% for storage in storage_locations %}<tr>
-      <th scope="row">{{ storage.name }}<small>#{{ storage.location_id|stringformat:'d' }}</small></th>
-      <td><input class="form-check-input" type="checkbox" name="manufacturing" form="storage-{{ storage.location_id|stringformat:'d' }}" aria-label="Use {{ storage.name }} for manufacturing" {% if storage.manufacturing %}checked{% endif %}></td>
-      <td><input class="form-check-input" type="checkbox" name="reaction" form="storage-{{ storage.location_id|stringformat:'d' }}" aria-label="Use {{ storage.name }} for reactions" {% if storage.reaction %}checked{% endif %}></td>
-      <td><div class="aip-actions"><form id="storage-{{ storage.location_id|stringformat:'d' }}" method="post" action="{% url 'aa_industry_planner:set_activity_storage' storage.location_id %}">{% csrf_token %}<button class="btn btn-outline-primary btn-sm" aria-label="Save activities for {{ storage.name }}">Save activities</button></form>
-      {% if storage.saved_id %}<form method="post" action="{% url 'aa_industry_planner:delete_saved_storage_location' storage.saved_id %}">{% csrf_token %}<button class="btn btn-link btn-sm" aria-label="Remove {{ storage.name }}">Remove</button></form>{% endif %}</div></td>
-    </tr>{% empty %}<tr><td colspan="4">No locations saved yet.</td></tr>{% endfor %}</tbody>
-  </table></div>
-  <p class="form-text mb-0">Refresh saved plans after changing storage. Stock drawn from storage may need hauling to the job location.</p>
-</section>
-<section class="aip-panel card">
-  <h2 class="h5">Item policies</h2>
-  <p>Mark an item as buy/import to stop its production chain, or choose a specific recipe. Blueprint ME and TE are set inside each production plan.</p>
-  <form method="post" class="aip-policy-form">{% csrf_token %}<input type="hidden" name="form" value="policy">{% include 'aa_industry_planner/form_fields.html' with form=policy_form %}<button class="btn btn-primary">Save item policy</button></form>
-  <div class="table-responsive"><table class="table table-hover align-middle mb-0"><thead><tr><th>Item</th><th>Supply</th><th>Recipe</th><th></th></tr></thead><tbody>{% for policy in policies %}<tr><td>{{ policy.item_type.name }}</td><td>{% if policy.buy %}<span class="badge text-bg-warning">Buy / import</span>{% else %}<span class="badge text-bg-secondary">Produce</span>{% endif %}</td><td>{{ policy.blueprint_type.name|default:'Automatic' }}</td><td><form method="post" action="{% url 'aa_industry_planner:delete_policy' policy.pk %}">{% csrf_token %}<button class="btn btn-link btn-sm">Reset</button></form></td></tr>{% empty %}<tr><td colspan="4">No overrides. All available manufacturing and reaction recipes will be expanded.</td></tr>{% endfor %}</tbody></table></div>
-</section>
 {% endblock %}

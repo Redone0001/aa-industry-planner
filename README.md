@@ -27,13 +27,13 @@ The interface inherits the selected Alliance Auth theme (including Flatly, Darkl
 Requires Python 3.11+, Alliance Auth 5.6.x and its existing database, Redis, Celery worker and Beat infrastructure. Install from the public GitHub repository in the AA virtual environment:
 
 ```sh
-python -m pip install "aa-industry-planner @ git+https://github.com/Redone0001/aa-industry-planner.git@v0.10.15"
+python -m pip install "aa-industry-planner @ git+https://github.com/Redone0001/aa-industry-planner.git@v0.10.16"
 ```
 
 To include Discord Multiverse:
 
 ```sh
-python -m pip install "aa-industry-planner[discord] @ git+https://github.com/Redone0001/aa-industry-planner.git@v0.10.15"
+python -m pip install "aa-industry-planner[discord] @ git+https://github.com/Redone0001/aa-industry-planner.git@v0.10.16"
 ```
 
 The public HTTPS installation does not require GitHub authentication.
@@ -42,7 +42,7 @@ To upgrade an existing planner installation, activate the AA virtual environment
 
 ```sh
 python -m pip install --upgrade --no-deps \
-  "aa-industry-planner @ git+https://github.com/Redone0001/aa-industry-planner.git@v0.10.15"
+  "aa-industry-planner @ git+https://github.com/Redone0001/aa-industry-planner.git@v0.10.16"
 python manage.py migrate aa_industry_planner
 python manage.py collectstatic --noinput
 ```
@@ -53,7 +53,7 @@ Existing apps may require SDE 0.2.x. The planner supports that version and does 
 
 ```sh
 python -m pip install --upgrade \
-  "aa-industry-planner @ git+https://github.com/Redone0001/aa-industry-planner.git@v0.10.15" \
+  "aa-industry-planner @ git+https://github.com/Redone0001/aa-industry-planner.git@v0.10.16" \
   "django-eveonline-sde==0.2.0" \
   "django-esi==10.1.0" \
   "django-modeltranslation==0.19.17"
@@ -208,7 +208,7 @@ The **Buy / import list** opens on **Missing in inventory**. Choose **All** to a
 
 On an active plan, the buy list checks synced inventory and jobs every 30 seconds while the page is visible and when you return to it. The copy buttons check for the latest quantities on every click. A failed check displays an error and leaves the clipboard untouched. These checks read the data already synced to Alliance Auth.
 
-**Copy Gas** exports raw gas shortages. **Copy Compressed Gas** converts those shortages to their compressed counterparts and includes any compressed gas already required by the plan. Set **Gas decompression yield (%)** under **Configuration → Batch & character defaults** from 90% to 95%. The default is 90%. The compressed quantity rounds up, so 100 units of raw gas need 112 compressed units at 90% or 106 at 95%. The list identifies gases without a compressed option. Both buttons also work on the combined **Production queue**. [CCP gas decompression notes](https://www.eveonline.com/news/view/patch-notes-version-20-03)
+**Copy Gas** exports raw gas shortages. **Copy Compressed Gas** converts those shortages to their compressed counterparts and includes any compressed gas already required by the plan. Set **Gas decompression yield (%)** under **Configuration → Planning defaults** from 90% to 95%. The default is 90%. The compressed quantity rounds up, so 100 units of raw gas need 112 compressed units at 90% or 106 at 95%. The list identifies gases without a compressed option. Both buttons also work on the combined **Production queue**. [CCP gas decompression notes](https://www.eveonline.com/news/view/patch-notes-version-20-03)
 
 Expand a production step and select **I will buy this** to add its shortage to the buy list. The plan recalculates production runs and drops the inputs used by that purchase. The tree and graph show the quantity covered on each branch, and the production sequence keeps the runs shared with other branches. To reverse a choice, select **Make instead** under **Planned purchases**.
 

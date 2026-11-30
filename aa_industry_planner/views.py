@@ -808,8 +808,10 @@ def source_action(request, pk):
         disconnect_source(source)
         evaluate_watches(request.user)
     destination = request.POST.get("return_to", "configuration")
+    if destination == "configuration":
+        return redirect(reverse("aa_industry_planner:configuration") + "#esi-sources")
     return redirect(
-        f"aa_industry_planner:{destination if destination in {'jobs', 'configuration', 'inventory'} else 'configuration'}"
+        f"aa_industry_planner:{destination if destination in {'jobs', 'inventory'} else 'configuration'}"
     )
 
 
@@ -901,7 +903,7 @@ def connect(kind):
             from .tasks import refresh_source
 
             refresh_source.delay(source.pk)
-            return redirect("aa_industry_planner:configuration")
+            return redirect(reverse("aa_industry_planner:configuration") + "#esi-sources")
 
         if kind == "corporation":
             return login_required(
@@ -1157,7 +1159,7 @@ def configuration(request):
                 )
         if action == "preferences" and prefs_form.is_valid():
             prefs_form.save()
-            return redirect("aa_industry_planner:configuration")
+            return redirect(reverse("aa_industry_planner:configuration") + "#planning-defaults")
         if action == "policy" and policy_form.is_valid():
             ItemPolicy.objects.update_or_create(
                 user=request.user,
@@ -1165,7 +1167,7 @@ def configuration(request):
                 defaults={k: policy_form.cleaned_data[k] for k in ["buy", "blueprint_type"]},
             )
             evaluate_watches(request.user)
-            return redirect("aa_industry_planner:configuration")
+            return redirect(reverse("aa_industry_planner:configuration") + "#item-policies")
         if action == "assignment" and assignment_form.is_valid():
             family = assignment_form.cleaned_data["bonus_family"]
             FacilityAssignment.objects.update_or_create(
@@ -1179,7 +1181,12 @@ def configuration(request):
                 },
             )
             evaluate_watches(request.user)
-            return redirect("aa_industry_planner:configuration")
+            return redirect(reverse("aa_industry_planner:configuration") + "#industry-locations")
+    assignments_by_activity = defaultdict(list)
+    for assignment in FacilityAssignment.objects.filter(user=request.user).select_related(
+        "service__facility", "item_group"
+    ):
+        assignments_by_activity[assignment.activity].append(assignment)
     return page(
         request,
         "configuration",
@@ -1194,9 +1201,10 @@ def configuration(request):
         policies=ItemPolicy.objects.filter(user=request.user).select_related(
             "item_type", "blueprint_type"
         ),
-        assignments=FacilityAssignment.objects.filter(user=request.user).select_related(
-            "service__facility", "item_group"
-        ),
+        assignment_groups=[
+            {"activity": activity, "label": label, "assignments": assignments_by_activity[activity]}
+            for activity, label in Activity.choices
+        ],
         **source_overview(request.user),
     )
 
@@ -1206,7 +1214,7 @@ def configuration(request):
 def delete_policy(request, pk):
     get_object_or_404(ItemPolicy, pk=pk, user=request.user).delete()
     evaluate_watches(request.user)
-    return redirect("aa_industry_planner:configuration")
+    return redirect(reverse("aa_industry_planner:configuration") + "#item-policies")
 
 
 @planner_access
@@ -1214,7 +1222,7 @@ def delete_policy(request, pk):
 def delete_assignment(request, pk):
     get_object_or_404(FacilityAssignment, pk=pk, user=request.user).delete()
     evaluate_watches(request.user)
-    return redirect("aa_industry_planner:configuration")
+    return redirect(reverse("aa_industry_planner:configuration") + "#industry-locations")
 
 
 @planner_access
