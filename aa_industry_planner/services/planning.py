@@ -1,3 +1,4 @@
+from collections import Counter
 from dataclasses import asdict
 from decimal import Decimal
 
@@ -23,8 +24,8 @@ from aa_industry_planner.models import (
 )
 
 from .costs import refresh_market_prices
-from .inventory import authorized_sources, inventory_by_location
-from .jobs import compatible, reconcile_jobs
+from .inventory import authorized_sources, planning_stock
+from .jobs import compatible, credited_job_output, job_outputs, reconcile_jobs
 from .locations import InventoryLocations
 
 
@@ -86,6 +87,32 @@ def json_safe(value):
     return value
 
 
+def full_production_snapshot(result, names):
+    nodes = {}
+    for tid, node in result.nodes.items():
+        row = dict(name=names.get(tid, str(tid)), missing=node.missing, runs=node.runs)
+        if node.runs:
+            context = node.context
+            row.update(
+                recipe={"activity": node.recipe.activity},
+                context={
+                    "facility": context.facility,
+                    "structure_id": context.structure_id,
+                    "facility_tax": str(context.facility_tax),
+                },
+                estimated_job_cost=(
+                    str(node.estimated_job_cost) if node.estimated_job_cost is not None else None
+                ),
+                cost_details={"batches": json_safe(node.cost_details["batches"])}
+                if node.cost_details else None,
+                output=node.output,
+                batches=node.batches,
+                materials=json_safe(node.materials),
+            )
+        nodes[str(tid)] = row
+    return dict(nodes=nodes, order=result.order)
+
+
 def _blueprint_values(values, current_max_runs=None):
     return (*values, current_max_runs) if len(values) == 2 else values
 
@@ -132,6 +159,8 @@ def calculate_targets(
     default_te=20,
     blueprint_overrides=None,
     buy_item_ids=(),
+    inventory=None,
+    save_full_estimate=False,
 ):
     blueprint_overrides = {
         tid: _blueprint_values(values) for tid, values in (blueprint_overrides or {}).items()
@@ -225,20 +254,22 @@ def calculate_targets(
     }
     prices = {tid: p.adjusted_price for tid, p in price_rows.items()}
     recipes = SDERecipes(policies)
-    stock = inventory_by_location(user, locations, include_elsewhere=True) if use_inventory else {}
+    if use_inventory and inventory is None:
+        inventory = planning_stock(user, locations.transfer_names)
+    stock = inventory.by_location if use_inventory else {}
     locations.prime_items(targets)
     target_scopes = {tid: locations.item_scope(tid) for tid in targets}
     policy_buys = {p.item_type_id for p in policies.values() if p.buy}
     buy_item_ids = set(buy_item_ids)
 
-    def calculate_chain(buy):
+    def calculate_chain(buy, available=stock):
         return plan_targets(
             targets,
             recipes,
             context_for,
             buy=buy,
             prices=prices,
-            stock_by_location=stock,
+            stock_by_location=available,
             target_scopes=target_scopes,
         )
 
@@ -271,6 +302,13 @@ def calculate_targets(
             for t, n in result.nodes.items()
         },
     }
+    if save_full_estimate:
+        try:
+            full = calculate_chain(policy_buys | buy_item_ids, {}) if use_inventory else result
+        except PlanningError as exc:
+            snapshot["full_production"] = {"error": str(exc)}
+        else:
+            snapshot["full_production"] = full_production_snapshot(full, names)
     if buy_item_ids:
         snapshot["purchase_choices"] = {str(t): names.get(t, str(t)) for t in sorted(buy_item_ids)}
         snapshot["before_purchases"] = {
@@ -371,6 +409,7 @@ def create_plan_for_targets(
         default_me=default_me,
         default_te=default_te,
         blueprint_overrides=blueprint_overrides,
+        save_full_estimate=True,
     )
     (type_id, quantity), *additional = targets.items()
     production = ProductionPlan.objects.create(
@@ -442,30 +481,77 @@ def reconcile_plan_links(production):
     """Keep finished jobs attached when they stop contributing to current production."""
     detached = 0
     remaining = {}
-    allocations = (
+    allocations = list(
         JobAllocation.objects.filter(step__plan=production, historical=False)
         .select_related("job", "step__plan", "step__service__facility")
         .defer("step__plan__snapshot", "step__plan__refresh_backup")
         .order_by("job__start_date", "job__job_id")
     )
-    for allocation in allocations:
-        step = allocation.step
+    outputs = job_outputs([a.job for a in allocations])
+    for allocation in sorted(allocations, key=lambda a: not a.job.finished):
+        step, job = allocation.step, allocation.job
         available = remaining.setdefault(step.pk, step.output_quantity)
-        if not available or not compatible(allocation.job, step):
-            if allocation.job.finished:
+        if not available or not compatible(job, step):
+            if job.finished:
                 allocation.historical = True
                 allocation.save(update_fields=["historical"])
             else:
                 allocation.delete()
                 detached += 1
             continue
-        quantity = min(allocation.quantity, available)
+        quantity = min(credited_job_output(job, step, outputs[job.pk]), available)
         if quantity != allocation.quantity:
             allocation.quantity = quantity
             allocation.save(update_fields=["quantity"])
         remaining[step.pk] -= quantity
     production.steps.filter(historical=True, allocations__isnull=True).delete()
     return detached
+
+
+def record_delivered_stock_credit(production, snapshot, inventory):
+    """Identify delivered output that the new snapshot has already allocated as stock."""
+    allocations = list(
+        JobAllocation.objects.filter(
+            step__plan=production,
+            historical=False,
+            job__source_id__in=inventory.asset_dates,
+            job__status="delivered",
+            job__completed_date__isnull=False,
+        )
+        .select_related("job")
+        .order_by("job__completed_date", "job__job_id")
+    )
+    outputs = job_outputs([a.job for a in allocations])
+    stock_used = {}
+    credited = Counter()
+    for allocation in allocations:
+        job = allocation.job
+        source_id = job.corporation_asset_source_id or job.source_id
+        asset_date = inventory.asset_dates.get(source_id)
+        node = snapshot["nodes"].get(str(job.product_type_id))
+        context = (node or {}).get("context") or {}
+        recipe = (node or {}).get("recipe") or {}
+        if (
+            not asset_date
+            or asset_date < job.completed_date
+            or not context
+            or recipe.get("blueprint_id") != job.blueprint_type_id
+            or (context["structure_id"] and context["structure_id"] != job.facility_id)
+        ):
+            continue
+        if job.product_type_id not in stock_used:
+            piles = stock_used[job.product_type_id] = Counter()
+            for row in node["inventory_requirements"]:
+                piles.update({int(loc): amount for loc, amount in row["allocations"].items()})
+        piles = stock_used[job.product_type_id]
+        source_location = (source_id, job.facility_id)
+        key = (*source_location, job.product_type_id)
+        imported = inventory.imported.get(source_location, {}).get(job.product_type_id, 0)
+        amount = min(outputs[job.pk], piles[job.facility_id], imported - credited[key])
+        if amount:
+            node.setdefault("delivered_stock_credit", {})[str(job.job_id)] = amount
+            piles[job.facility_id] -= amount
+            credited[key] += amount
 
 
 @transaction.atomic
@@ -502,6 +588,10 @@ def refresh_plan(
             buy_item_ids.remove(item_id)
     targets = {production.item_type_id: production.quantity}
     targets.update(production.additional_targets.values_list("item_type_id", "quantity"))
+    inventory = None
+    if use_inventory:
+        reconcile_jobs(user)
+        inventory = planning_stock(user, InventoryLocations(user).transfer_names)
     result, snapshot = calculate_targets(
         user,
         targets,
@@ -510,7 +600,11 @@ def refresh_plan(
         default_te=default_te,
         blueprint_overrides=overrides,
         buy_item_ids=buy_item_ids,
+        inventory=inventory,
+        save_full_estimate=True,
     )
+    if inventory is not None:
+        record_delivered_stock_credit(production, snapshot, inventory)
     if "market_prices" in production.snapshot:
         snapshot["market_prices"] = production.snapshot["market_prices"]
     production.default_material_efficiency = default_me

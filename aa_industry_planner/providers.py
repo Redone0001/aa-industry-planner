@@ -116,7 +116,9 @@ class ESI:
             operation = esi.client.Industry.GetCharactersCharacterIdIndustryJobs(
                 character_id=source.owner_id, include_completed=True, token=source.token
             )
-        return unpack(operation.results(use_etag=False))
+        data, response = operation.results(use_etag=False, return_response=True)
+        self.jobs_metadata = public_cache_metadata(response)
+        return unpack(data)
 
     def indices(self):
         data, response = esi.client.Industry.GetIndustrySystems().result(

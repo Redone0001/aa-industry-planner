@@ -138,7 +138,9 @@ def test_worker_imports_cached_assets_and_changed_jobs_without_retry_or_losing_s
             "completed_date": completed_at.isoformat(),
         }
     ]
-    jobs_op = cached_operation("Jobs", [jobs], parameters=dict(owner, include_completed=True))
+    jobs_op = cached_operation(
+        "Jobs", [jobs], parameters=dict(owner, include_completed=True), last_modified=now
+    )
     # Jobs have a fresh complete payload, while assets already match a previous ETag.
     cache.delete(jobs_op._etag_key())
     client = SimpleNamespace(
@@ -165,6 +167,7 @@ def test_worker_imports_cached_assets_and_changed_jobs_without_retry_or_losing_s
     assert Asset.objects.get(source=source, item_id=42).quantity == 11
     job = IndustryJob.objects.get(source=source, job_id=54321)
     assert (job.runs, job.completed_date) == (9, completed_at)
+    assert job.status_reported_at == now
     assert not Notification.objects.filter(user=user, kind="sync_failed").exists()
     assets_op._make_request.assert_not_called()
     jobs_op._make_request.assert_not_called()

@@ -27,13 +27,13 @@ The interface inherits the selected Alliance Auth theme (including Flatly, Darkl
 Requires Python 3.11+, Alliance Auth 5.6.x and its existing database, Redis, Celery worker and Beat infrastructure. Install from the public GitHub repository in the AA virtual environment:
 
 ```sh
-python -m pip install "aa-industry-planner @ git+https://github.com/Redone0001/aa-industry-planner.git@v0.10.14"
+python -m pip install "aa-industry-planner @ git+https://github.com/Redone0001/aa-industry-planner.git@v0.10.15"
 ```
 
 To include Discord Multiverse:
 
 ```sh
-python -m pip install "aa-industry-planner[discord] @ git+https://github.com/Redone0001/aa-industry-planner.git@v0.10.14"
+python -m pip install "aa-industry-planner[discord] @ git+https://github.com/Redone0001/aa-industry-planner.git@v0.10.15"
 ```
 
 The public HTTPS installation does not require GitHub authentication.
@@ -42,18 +42,18 @@ To upgrade an existing planner installation, activate the AA virtual environment
 
 ```sh
 python -m pip install --upgrade --no-deps \
-  "aa-industry-planner @ git+https://github.com/Redone0001/aa-industry-planner.git@v0.10.14"
+  "aa-industry-planner @ git+https://github.com/Redone0001/aa-industry-planner.git@v0.10.15"
 python manage.py migrate aa_industry_planner
 python manage.py collectstatic --noinput
 ```
 
-Restart AA's web and Celery worker processes afterwards. Django applies any pending planner migrations. The `--no-deps` option preserves the installed SDE and ESI versions.
+Restart AA's web and Celery worker processes afterwards. Django applies any pending planner migrations. Refresh existing plans that already counted delivered output as stock or that need a saved full drill-down. The `--no-deps` option preserves the installed SDE and ESI versions.
 
 Existing apps may require SDE 0.2.x. The planner supports that version and does not require upgrading to SDE 2.x. To preserve the older stack, install with explicit constraints:
 
 ```sh
 python -m pip install --upgrade \
-  "aa-industry-planner @ git+https://github.com/Redone0001/aa-industry-planner.git@v0.10.14" \
+  "aa-industry-planner @ git+https://github.com/Redone0001/aa-industry-planner.git@v0.10.15" \
   "django-eveonline-sde==0.2.0" \
   "django-esi==10.1.0" \
   "django-modeltranslation==0.19.17"
@@ -192,7 +192,7 @@ Production steps start as compact rows: **item × planned output · runs**, with
 
 **Completed job history** in the production sequence lists linked jobs that are ready to deliver or delivered, including jobs whose substeps no longer need production after a refresh. Rows marked **Earlier calculation** record what was produced. Current production quantities, costs and schedules use the latest calculation.
 
-**Full drill-down** recalculates every production tier before inventory and job progress, using the plan's targets, blueprint settings and purchase choices. It shows the full step, job and run counts. Expand a step to see its material quantities, branch links, quantities produced or still to start, and installation fees. Completed steps use linked finished jobs. Covered steps need no further work because of stock or downstream progress in the saved plan. Estimated full-chain fees include the CCP / NPC and facility-owner amounts. Recorded fees come from linked jobs, including earlier calculations, and appear separately from the estimates.
+**Full drill-down** saves the full production chain and estimated installation fees when you create or refresh the plan. The estimate uses the plan's targets, blueprint settings and purchase choices before applying inventory and job progress. Older plans show a labelled estimate using current settings until you refresh them. It shows the full step, job and run counts. Expand a step to see its material quantities, branch links, quantities produced or still to start, and installation fees. Completed steps use linked finished jobs. Covered steps need no further work because of stock or downstream progress in the saved plan. Estimated full-chain fees include the CCP / NPC and facility-owner amounts. Recorded fees come from linked jobs, including earlier calculations, and appear separately from the estimates.
 
 **Total build cost** adds the Jita buy or sell value of all raw and purchased inputs to the estimated installation fees. Produced components contribute through the materials and fees of their recipes. Shared batches contribute their costs once, including the costs of whole runs that produce surplus.
 
@@ -204,7 +204,7 @@ The **Production sequence** filter buttons show **All steps**, **To complete** (
 
 **Reviewed** checkboxes are private, persistent reminders for every item, available in the tree, graph inspector, production steps and buy list. Matching entries stay synchronized. Checks survive plan refreshes, visually cross out the item name and do not change stock, quantities, readiness or job completion. Archived plans display the saved reminders without editing them.
 
-The **Buy / import list** opens on **Missing in inventory**. Choose **All** to also see inputs covered by stock. The table shows remaining requirements and shortages after accounting for linked jobs that have already started or finished. Shared materials remain listed in the quantities needed by unstarted batches. For plans using inventory, opening the plan rechecks imported and declared stock for these purchases and shares the available quantities across branches. When an asset snapshot predates a linked installation, the planner estimates the materials that the job used. Refresh the plan to recalculate which production steps are needed after an inventory change. **Copy buy all** copies each net shortage as `Item name quantity`, one line per item with ungrouped integer quantities, for EVE Multibuy. **Copy unchecked** excludes reviewed items. **Copy Minerals**, **Copy PI**, and **Copy Moon goo** copy the matching SDE groups. Moon goo covers raw moon materials. The expandable text area provides a manual-copy fallback.
+The **Buy / import list** opens on **Missing in inventory**. Choose **All** to also see inputs covered by stock. The table shows remaining requirements and shortages after accounting for linked jobs that have already started or finished. Shared materials remain listed in the quantities needed by unstarted batches. For plans using inventory, opening the plan rechecks imported and declared stock for these purchases and shares the available quantities across branches. When an asset snapshot predates a linked installation, the buy list, step readiness and Production queue use the same estimate of materials consumed by linked jobs. Refresh the plan to recalculate which production steps are needed after an inventory change. **Copy buy all** copies each net shortage as `Item name quantity`, one line per item with ungrouped integer quantities, for EVE Multibuy. **Copy unchecked** excludes reviewed items. **Copy Minerals**, **Copy PI**, and **Copy Moon goo** copy the matching SDE groups. Moon goo covers raw moon materials. The expandable text area provides a manual-copy fallback.
 
 On an active plan, the buy list checks synced inventory and jobs every 30 seconds while the page is visible and when you return to it. The copy buttons check for the latest quantities on every click. A failed check displays an error and leaves the clipboard untouched. These checks read the data already synced to Alliance Auth.
 
@@ -270,13 +270,13 @@ Jobs reconcile after ESI imports, when creating/refreshing a plan, and when open
 
 Unassigned jobs show why they are not linked: no matching active product/recipe/activity, a structure mismatch (including actual and expected IDs), an unavailable SDE output, covered steps, disabled automatic matching, a different installer or historical finished work. Unsupported science activities remain visible without production assignments.
 
-`ready` and `delivered` complete an allocated step, and cancelled/reverted jobs release their allocation. Ready output enters inventory after delivery and asset import. The initial import skips confirmed historical completions.
+`ready` and `delivered` complete an allocated step, and cancelled/reverted jobs release their allocation. Ready output enters inventory after delivery and asset import. On refresh, the planner checks for delivered output already included in stock from the job's source and location so those units receive credit once. When both ESI endpoints report a job, a stale report cannot move finished production back to active. Disconnecting a character preserves jobs and plan links already imported through an authorized corporation source. The initial import skips confirmed historical completions.
 
 If a job still shows **Active** after its **Finishes** time, the existing completion notification setting sends a delivery reminder. The reminder asks you to check the job in EVE. Each job gets one notification, even if ESI later reports it as ready or delivered. The reminder runs after a successful import or on the existing inventory and slot checks, scheduled every 10 minutes in the example configuration. Discord job notifications show the installer name in bold, and their titles link to the assigned production plan or to the Production queue for unassigned jobs.
 
 Inventory is pooled across included sources only at the locations permitted for each consuming job; stock elsewhere is ignored. Moving inputs between locations is a player action. A saved plan is a calculation snapshot: it does **not** reserve inventory across separate plans, submit EVE jobs, deliver jobs or transport items.
 
-Watches compare stock at the item’s configured activity locations with the minimum and subtract known active/paused/ready output at those locations. Raw-input targets use the union of configured industry/storage locations. Output from the linked replenishment plan covers demand once the plan’s dependent jobs have their inputs. **Plan all production shortages** creates one multi-item plan for open production tasks without an active linked plan. Eligible rows start checked. Uncheck any rows you want to leave out, then click **Plan selected**. Each included row links to the shared plan. Use **Plan production** on a single row to make a separate plan. If a target grows beyond an existing linked plan, the task shows the extra requirement. Archive the old linked plan before replacing it. Inputs are highlighted for buying/importing. Assets and job endpoints may update at different times after delivery, so review a temporary shortage before acting.
+Watches compare stock at the item’s configured activity locations with the minimum and subtract known active/paused/ready output at those locations. Raw-input targets use the union of configured industry/storage locations. Unstarted output from a linked replenishment plan covers demand once its required facilities and inputs are available. A plan waiting on missing inputs remains open and keeps its plan link. **Plan all production shortages** creates one multi-item plan for open production tasks without an active linked plan. Eligible rows start checked. Uncheck any rows you want to leave out, then click **Plan selected**. Each included row links to the shared plan. Use **Plan production** on a single row to make a separate plan. If a target grows beyond an existing linked plan, the task shows the extra requirement. Archive the old linked plan before replacing it. Inputs are highlighted for buying/importing. Assets and job endpoints may update at different times after delivery, so review a temporary shortage before acting.
 
 ## Production timing, job slots and ESI errors
 

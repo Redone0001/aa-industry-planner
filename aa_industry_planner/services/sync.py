@@ -1,7 +1,9 @@
 from decimal import Decimal
 
+from django.contrib.auth import get_user_model
 from django.core.exceptions import PermissionDenied
 from django.db import connection, transaction
+from django.db.models import F
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
@@ -16,8 +18,25 @@ from aa_industry_planner.models import (
 from aa_industry_planner.providers import ESI, missing_scopes, required_scopes
 
 from .inventory import authorized_sources
-from .jobs import reconcile_jobs
+from .jobs import reconcile_jobs, update_progress
 from .notifications import notify_job_finished, remind_overdue_jobs
+
+TERMINAL_JOB_STATUSES = {"delivered", "cancelled", "reverted"}
+
+
+def is_current_job_report(job, status, reported_at):
+    if job is None:
+        return True
+    previous = job.status_reported_at
+    if previous and reported_at and reported_at < previous:
+        return False
+    if job.status == "ready" and status in {"active", "paused"}:
+        return False
+    if job.status in TERMINAL_JOB_STATUSES and job.status != status:
+        return status in TERMINAL_JOB_STATUSES and bool(
+            previous and reported_at and reported_at > previous
+        )
+    return True
 
 
 def validate_source(source, api):
@@ -52,6 +71,26 @@ def validate_source(source, api):
             raise PermissionDenied("Corporation asset access requires the Director role.")
 
 
+def rehome_corporation_jobs(source):
+    """Keep a shared job and its allocation when its character source goes away."""
+    if source.kind == InventorySource.Kind.CHARACTER:
+        IndustryJob.objects.filter(
+            source=source,
+            corporation_asset_source__in=authorized_sources(source.user).filter(
+                kind=InventorySource.Kind.CORPORATION
+            ),
+        ).update(source_id=F("corporation_asset_source_id"))
+
+
+@transaction.atomic
+def disconnect_source(source):
+    get_user_model().objects.select_for_update().get(pk=source.user_id)
+    if current := InventorySource.objects.select_for_update().filter(pk=source.pk).first():
+        rehome_corporation_jobs(current)
+        current.delete()
+        update_progress(source.user)
+
+
 def sync_source(source, api=None):
     api = api or ESI()
     source._sync_stage = "authorization"
@@ -63,10 +102,19 @@ def sync_source(source, api=None):
     assets_modified_at = metadata.get("source_modified_at") if isinstance(metadata, dict) else None
     source._sync_stage = "fetching jobs"
     jobs = api.jobs(source)
+    metadata = getattr(api, "jobs_metadata", None)
+    jobs_modified_at = metadata.get("source_modified_at") if isinstance(metadata, dict) else None
     timestamp = timezone.now()
     source._sync_stage = "saving assets and jobs"
     with transaction.atomic():
-        InventorySource.objects.select_for_update().get(pk=source.pk)
+        get_user_model().objects.select_for_update().get(pk=source.user_id)
+        if not InventorySource.objects.select_for_update().filter(
+            pk=source.pk, enabled=True, token_id=source.token_id
+        ).exists():
+            return
+        allowed = set(authorized_sources(source.user).values_list("pk", flat=True))
+        if source.pk not in allowed:
+            return
         Asset.objects.filter(source=source).delete()
         Asset.objects.bulk_create(
             [
@@ -109,14 +157,23 @@ def sync_source(source, api=None):
                 .select_related("source")
                 .first()
             )
-            if completed := data.get("completed_date"):
+            if not is_current_job_report(existing, fields["status"], jobs_modified_at):
+                fields = {}
+            elif jobs_modified_at:
+                fields["status_reported_at"] = jobs_modified_at
+            if fields and (completed := data.get("completed_date")):
                 fields["completed_date"] = parse_datetime(completed)
             if source.kind == InventorySource.Kind.CORPORATION:
                 fields["corporation_asset_source"] = source
             # A personal endpoint and corporate endpoint can report the same job.
             fields["source"] = (
                 existing.source
-                if existing and existing.source.kind == "character" and source.kind == "corporation"
+                if (
+                    existing
+                    and existing.source.kind == "character"
+                    and existing.source_id in allowed
+                    and source.kind == "corporation"
+                )
                 else source
             )
             job, _ = IndustryJob.objects.update_or_create(

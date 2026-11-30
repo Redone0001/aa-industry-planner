@@ -12,6 +12,7 @@ from aa_industry_planner.engine import PlanningError
 from aa_industry_planner.models import (
     Asset,
     FacilityAssignment,
+    FacilityService,
     IndustryJob,
     InventorySource,
     InventoryWatch,
@@ -170,6 +171,10 @@ def test_watch_plan_uses_net_shortage_without_subtracting_stock_twice(
     ManualStock.objects.create(
         source=source, item_type=recipes[1], quantity=4, facility=assigned_facility
     )
+    for tid, quantity in [(2, 12), (3, 18)]:
+        ManualStock.objects.create(
+            source=source, item_type=recipes[tid], quantity=quantity, facility=assigned_facility
+        )
     watch = InventoryWatch.objects.create(user=user, item_type=recipes[1], minimum=10)
     evaluate_watches(user)
     production = plan_replenishment(user, watch.task.pk)
@@ -196,6 +201,14 @@ def test_watch_bulk_plan_combines_net_shortages_and_keeps_per_item_planning(
     stock = InventorySource.objects.create(user=user, kind="manual", name="On hand")
     ManualStock.objects.create(
         source=stock, item_type=recipes[1], quantity=4, facility=assigned_facility
+    )
+    FacilityAssignment.objects.create(
+        user=user,
+        activity="reaction",
+        service=FacilityService.objects.create(facility=assigned_facility, activity="reaction"),
+    )
+    ManualStock.objects.create(
+        source=stock, item_type=recipes[5], quantity=99, facility=assigned_facility
     )
     final = InventoryWatch.objects.create(user=user, item_type=recipes[1], minimum=10)
     component = InventoryWatch.objects.create(user=user, item_type=recipes[2], minimum=5)
@@ -430,6 +443,7 @@ def test_initial_history_import_does_not_spam_completions(user, source):
 
 
 def test_corporation_import_deduplicates_personal_jobs(user, source):
+    user.user_permissions.add(Permission.objects.get(codename="use_corporation_data"))
     job = make_job(user, source)
     corp = InventorySource.objects.create(
         user=user, kind="corporation", owner_id=98000001, name="Corporation", token=source.token

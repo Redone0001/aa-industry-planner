@@ -75,12 +75,11 @@ from .services.costs import plan_cost
 from .services.drilldown import plan_drilldown
 from .services.gas import gas_multibuy
 from .services.inventory import (
-    asset_snapshot_dates,
     assets_at_locations,
     authorized_sources,
     inventory_by_location,
+    planning_stock,
     source_overview,
-    stock_at_locations,
 )
 from .services.job_assignments import annotate_assignments
 from .services.job_dashboard import job_dashboard
@@ -102,7 +101,6 @@ from .services.planning import refresh_plan as refresh_production_plan
 from .services.presentation import (
     fee_presentation,
     plan_buy_inputs,
-    plan_input_stock,
     plan_materials,
     plan_progress,
     plan_views,
@@ -111,6 +109,7 @@ from .services.presentation import (
 from .services.production_queue import production_queue as build_production_queue
 from .services.readiness import annotate_steps, job_inputs_for_plan, multibuy_line, multibuy_text
 from .services.scheduling import estimate_schedule, target_production
+from .services.sync import disconnect_source
 from .services.type_search import search_types
 from .services.watches import evaluate_watches, plan_replenishment, plannable_tasks
 
@@ -262,7 +261,7 @@ def plan_drilldown_view(request, pk):
     return page(request, "plan_drilldown", plan=production, drilldown=drilldown)
 
 
-def _plan_material_view(production, steps, transfer_names, sources, assets, asset_dates):
+def _plan_material_view(production, steps, transfer_names, stock=None):
     snapshot = production.snapshot
     nodes = {
         tid: visible_stock_details(node, transfer_names)
@@ -270,14 +269,7 @@ def _plan_material_view(production, steps, transfer_names, sources, assets, asse
     }
     display_snapshot = dict(snapshot, nodes=nodes)
     buy_stock = (
-        plan_input_stock(
-            sources,
-            transfer_names,
-            assets,
-            [a for s in steps for a in s.allocations.all()],
-            asset_dates,
-            production.calculated_at,
-        )
+        stock
         if transfer_names and "inventory_locations" in snapshot and not production.archived
         else None
     )
@@ -306,16 +298,12 @@ def plan_buy_list(request, pk):
         if snapshot.get("stock_elsewhere_scoped") and snapshot.get("inventory_used")
         else {}
     )
-    job_sources = authorized_sources(request.user)
-    sources = job_sources.filter(include_in_planning=True)
-    asset_dates = asset_snapshot_dates(job_sources)
+    stock = planning_stock(request.user, transfer_names).by_location if transfer_names else None
     _, remaining, _ = _plan_material_view(
         production,
         steps,
         transfer_names,
-        sources,
-        assets_at_locations(sources, transfer_names),
-        asset_dates,
+        stock,
     )
     checked = set(production.checklist.filter(checked=True).values_list("item_type_id", flat=True))
     preferences = UserPreferences.objects.filter(user=request.user).first() or UserPreferences()
@@ -440,6 +428,9 @@ def _plan_page(request, production, settings_form=None, blueprints_formset=None)
     job_sources = authorized_sources(request.user)
     sources = job_sources.filter(include_in_planning=True)
     assets = list(assets_at_locations(sources, asset_locations))
+    inventory = planning_stock(
+        request.user, locations.names | transfer_names, job_sources=job_sources, assets=assets
+    )
     found = defaultdict(set)
     for asset, location in assets:
         if asset["type_id"] in blueprint_types and (
@@ -481,7 +472,7 @@ def _plan_page(request, production, settings_form=None, blueprints_formset=None)
         for (tid, location), facility in reaction_sites.items()
     ]
     allocations = [a for s in steps for a in s.allocations.all()]
-    asset_dates = asset_snapshot_dates(job_sources)
+    asset_dates = inventory.asset_dates
     historical_allocations = list(
         JobAllocation.objects.filter(
             step__plan=production,
@@ -511,11 +502,14 @@ def _plan_page(request, production, settings_form=None, blueprints_formset=None)
     )
 
     display_snapshot, remaining, step_inputs = _plan_material_view(
-        production, steps, transfer_names, sources, assets, asset_dates
+        production, steps, transfer_names, inventory.by_location
     )
     annotate_steps(
         steps,
-        stock_at_locations(sources, locations.names, assets),
+        {
+            tid: {loc: amount for loc, amount in piles.items() if loc in locations.names}
+            for tid, piles in inventory.by_location.items()
+        },
         checked,
         available_services=services,
         job_inputs=job_inputs_for_plan(steps, asset_dates, locations.names, target_demand),
@@ -811,7 +805,7 @@ def source_action(request, pk):
         source.save(update_fields=["include_in_planning"])
         evaluate_watches(request.user)
     elif action == "disconnect":
-        source.delete()
+        disconnect_source(source)
         evaluate_watches(request.user)
     destination = request.POST.get("return_to", "configuration")
     return redirect(

@@ -1,22 +1,26 @@
 from collections import defaultdict
 
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Prefetch, Q
 from eve_sde.models import BlueprintActivityProduct
 
 from aa_industry_planner.models import (
+    Facility,
+    FacilityService,
     IndustryJob,
     InventoryWatch,
     ItemPolicy,
+    JobAllocation,
     ReplenishmentTask,
     UserPreferences,
 )
 
-from .inventory import authorized_sources, inventory_totals
+from .inventory import authorized_sources, inventory_totals, planning_stock
 from .jobs import job_output, reconcile_jobs
 from .locations import InventoryLocations
 from .notifications import emit
 from .planning import create_plan_for_targets
+from .presentation import plan_materials
 
 
 def plannable_tasks(tasks):
@@ -29,16 +33,65 @@ def plannable_tasks(tasks):
     )
 
 
+def blocked_replenishment_steps(plan, inventory, locations, services, sources):
+    allocations = JobAllocation.objects.filter(historical=False, job__source__in=sources)
+    steps = list(
+        plan.steps.filter(historical=False).prefetch_related(
+            Prefetch("allocations", allocations.select_related("job"))
+        )
+    )
+    for step in steps:
+        step.completed_quantity = sum(a.quantity for a in step.allocations.all() if a.job.finished)
+        step.ongoing_quantity = sum(
+            a.quantity for a in step.allocations.all() if a.job.status in {"active", "paused"}
+        )
+    remaining, inputs = plan_materials(
+        plan.snapshot,
+        steps,
+        plan.calculated_at,
+        buy_stock=inventory,
+        stock_names=locations,
+        live_intermediates=True,
+    )
+    blocked = set()
+    for step in steps:
+        tid = step.item_type_id
+        if remaining.get(str(tid), {}).get("pending_runs") and (
+            step.service_id not in services
+            or any(
+                row["missing"]
+                and (
+                    row["type_id"] in blocked
+                    or not remaining[str(row["type_id"])]["runs"]
+                )
+                for row in inputs[tid]
+            )
+        ):
+            blocked.add(tid)
+    return blocked
+
+
 @transaction.atomic
 def evaluate_watches(user):
     UserPreferences.objects.get_or_create(user=user)
     UserPreferences.objects.select_for_update().get(user=user)
+    watches = list(InventoryWatch.objects.filter(user=user).select_related("item_type"))
+    if not watches:
+        return
     locations = InventoryLocations(user)
-    stock = inventory_totals(user, locations)
+    job_sources = authorized_sources(user)
+    inventory = planning_stock(user, locations.names, job_sources=job_sources).by_location
+    stock = inventory_totals(user, locations, stock=inventory)
+    services = set(
+        FacilityService.objects.filter(
+            online=True, facility__in=Facility.visible_to(user)
+        ).values_list("pk", flat=True)
+    )
+    blocked_by_plan = {}
     policies = {p.item_type_id: p for p in ItemPolicy.objects.filter(user=user)}
     incoming = defaultdict(dict)
     for job in IndustryJob.objects.filter(
-        user=user, source__in=authorized_sources(user), status__in=["active", "paused", "ready"]
+        user=user, source__in=job_sources, status__in=["active", "paused", "ready"]
     ):
         if (
             not job.product_type_id
@@ -46,7 +99,7 @@ def evaluate_watches(user):
         ):
             continue
         incoming[job.product_type_id][job.pk] = job_output(job)
-    for watch in InventoryWatch.objects.filter(user=user).select_related("item_type"):
+    for watch in watches:
         shortage = max(0, watch.minimum - stock.get(watch.item_type_id, 0)) if watch.enabled else 0
         policy = policies.get(watch.item_type_id)
         is_input = (
@@ -64,7 +117,7 @@ def evaluate_watches(user):
         )
         incoming_jobs = incoming[watch.item_type_id]
         coverage = sum(incoming_jobs.values())
-        if existing and existing.plan and not existing.plan.archived:
+        if shortage and existing and existing.plan and not existing.plan.archived:
             root = existing.plan.steps.filter(item_type=watch.item_type, historical=False).first()
             if (
                 root
@@ -72,7 +125,7 @@ def evaluate_watches(user):
                 in locations.item_scope(watch.item_type_id).location_ids
             ):
                 allocations = list(
-                    root.allocations.filter(historical=False)
+                    root.allocations.filter(historical=False, job__source__in=job_sources)
                     .exclude(job__status__in=["cancelled", "reverted"])
                     .values_list("job_id", "quantity")
                 )
@@ -80,7 +133,15 @@ def evaluate_watches(user):
                 linked_incoming = sum(
                     amount for job_id, amount in allocations if job_id in incoming_jobs
                 )
-                unallocated = max(0, root.output_quantity - allocated)
+                if existing.plan_id not in blocked_by_plan:
+                    blocked_by_plan[existing.plan_id] = blocked_replenishment_steps(
+                        existing.plan, inventory, locations.names, services, job_sources
+                    )
+                unallocated = (
+                    max(0, root.output_quantity - allocated)
+                    if root.item_type_id not in blocked_by_plan[existing.plan_id]
+                    else 0
+                )
                 # Shared output fills the plan's downstream needs before replenishing stock.
                 used_in_plan = sum(
                     row["quantity"] - row["from_stock"]

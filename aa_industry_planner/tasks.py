@@ -44,7 +44,7 @@ def sync_failure_message(exc, stage):
 @shared_task(bind=True, max_retries=None)
 def refresh_source(self, source_id):
     from .services.notifications import emit
-    from .services.sync import sync_source
+    from .services.sync import rehome_corporation_jobs, sync_source
 
     key = f"aip:sync:{source_id}"
     retry_key = f"aip:sync:retry-after:{source_id}"
@@ -88,6 +88,7 @@ def refresh_source(self, source_id):
         preferences, _ = UserPreferences.objects.get_or_create(user=source.user)
         permanent = isinstance(exc, PermissionDenied)
         with transaction.atomic():
+            get_user_model().objects.select_for_update().get(pk=source.user_id)
             current = InventorySource.objects.select_for_update().filter(pk=source_id).first()
             if current is None:
                 return
@@ -105,6 +106,8 @@ def refresh_source(self, source_id):
             current.save(
                 update_fields=["last_error", "sync_error_since", "sync_failed_at", "enabled"]
             )
+            if permanent:
+                rehome_corporation_jobs(current)
             if failed:
                 emit(
                     source.user,

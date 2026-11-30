@@ -1,6 +1,7 @@
 """Next batches and material shortages across a user's saved production plans."""
 
 from collections import Counter, defaultdict
+from operator import itemgetter
 
 from eve_sde.models import ItemType
 
@@ -12,29 +13,99 @@ from aa_industry_planner.engine import (
 )
 from aa_industry_planner.models import Facility, FacilityService
 
-from .inventory import asset_snapshot_dates, authorized_sources, inventory_by_location
+from .inventory import planning_stock
 from .locations import InventoryLocations
-from .readiness import job_inputs_for_plan, multibuy_line, reserve_inputs
+from .readiness import job_inputs_for_plan, multibuy_line
 from .scheduling import remaining_work, saved_targets, target_inventory, target_production
 
+STOCK, DELIVERED, AWAITING_DELIVERY = range(3)
 
-def next_batch(work, scope, stock, job_inputs):
-    # Match the forecast: try a full batch first, then its smaller tail.
-    for runs in work.batches:
-        inputs = work.inputs_for_batch(runs)
-        reservation = reserve_inputs(
-            inputs, scope.destination_id, scope.location_ids, stock, job_inputs
-        )
-        if reservation is not None:
-            return runs, inputs, reservation
-    return None
+
+class BatchReservations:
+    """Reserve whole batches, with the option to reroute their shared stock."""
+
+    def __init__(self, stock):
+        self.piles = defaultdict(Counter)
+        self.remaining = defaultdict(Counter)
+        self.requests = defaultdict(list)
+        self.add_supply(stock, STOCK)
+
+    def add_supply(self, supply, kind, plan_id=None):
+        for tid, locations in supply.items():
+            for location, amount in locations.items():
+                if amount:
+                    key = (location, kind, plan_id)
+                    self.piles[tid][key] += amount
+                    self.remaining[tid][key] += amount
+
+    def reserve(self, inputs, scope, plan_id):
+        batch = {}
+        updates = {}
+        for tid, amount in inputs.items():
+            locations = sorted(
+                (
+                    key
+                    for key in self.piles[tid]
+                    if key[0] in scope.location_ids and key[2] in (None, plan_id)
+                ),
+                key=lambda key: (key[0] != scope.destination_id, key),
+            )
+            row = batch[tid] = dict(stock_requirement(amount, scope), location_ids=locations)
+            outstanding, allocated = amount, {}
+            for key in locations:
+                used = min(outstanding, self.remaining[tid][key])
+                if used:
+                    allocated[key] = used
+                    outstanding -= used
+                if not outstanding:
+                    break
+            if not outstanding:
+                updates[tid] = [(row, allocated)]
+                continue
+
+            # Reassign stock already reserved by flexible batches when a new batch
+            # can only draw from one of those piles.
+            requests = [*self.requests[tid], row]
+            required = sum(request["quantity"] for request in requests)
+            if required > sum(self.piles[tid].values()):
+                return None
+            trial = [dict(request, allocations={}, from_stock=0) for request in requests]
+            covered = allocate_location_stock(trial, self.piles[tid], physical_location=itemgetter(0))
+            if covered != required:
+                return None
+            updates[tid] = [
+                (request, match["allocations"]) for request, match in zip(requests, trial, strict=True)
+            ]
+
+        # Only commit the changes once every material for the batch is covered.
+        for tid, changes in updates.items():
+            for request, allocated in changes:
+                self.remaining[tid].update(request["allocations"])
+                self.remaining[tid].subtract(allocated)
+                request["allocations"] = allocated
+            self.requests[tid].append(batch[tid])
+        return batch
+
+    def next_batch(self, work, scope, plan_id):
+        for runs in work.batches:
+            inputs = work.inputs_for_batch(runs)
+            if (match := self.reserve(inputs, scope, plan_id)) is not None:
+                return runs, inputs, match
+        return None
+
+    def remaining_stock(self):
+        return {
+            tid: {loc: amount for (loc, kind, _), amount in piles.items() if kind == STOCK}
+            for tid, piles in self.remaining.items()
+        }
 
 
 def production_queue(user, plans):
     locations = InventoryLocations(user)
     location_ids = set(locations.all_ids)
-    stock = inventory_by_location(user, locations, include_elsewhere=True)
-    asset_dates = asset_snapshot_dates(authorized_sources(user))
+    inventory = planning_stock(user, locations.transfer_names)
+    stock = inventory.by_location
+    asset_dates = inventory.asset_dates
     services = set(
         FacilityService.objects.filter(
             online=True,
@@ -80,10 +151,14 @@ def production_queue(user, plans):
                 pending.append(dict(row, quantity=outstanding, from_stock=0, allocations={}))
         requirements[tid] = pending
 
+    reservations = BatchReservations(stock)
+    pending_steps = []
     for production in plans:
         steps = list(production.steps.all())
         target_demand = target_production(production.snapshot)
         job_inputs = job_inputs_for_plan(steps, asset_dates, location_ids, target_demand)
+        reservations.add_supply(job_inputs.delivered, DELIVERED, production.pk)
+        reservations.add_supply(job_inputs.awaiting_delivery, AWAITING_DELIVERY, production.pk)
         work, _ = remaining_work(
             steps,
             target_demand=target_demand,
@@ -106,7 +181,7 @@ def production_queue(user, plans):
             if not step_work.batches:
                 continue
 
-            batch_inputs, batch_stock = {}, {}
+            batch = None
             if not scope.destination_id or step.service_id not in services:
                 waiting.append(
                     dict(
@@ -114,25 +189,33 @@ def production_queue(user, plans):
                         reason="Assign an available production facility and refresh the plan.",
                     )
                 )
-            elif batch := next_batch(step_work, scope, stock, job_inputs):
-                runs, batch_inputs, (batch_stock, transfers, needs_delivery) = batch
-                ready.append(
-                    dict(label, runs=runs, transfers=transfers, needs_delivery=needs_delivery)
-                )
-            else:
+            elif (batch := reservations.next_batch(step_work, scope, production.pk)) is None:
                 waiting.append(
                     dict(label, reason="Waiting for inputs at production or storage locations.")
                 )
+            pending_steps.append((label, step_work, scope, batch, work.keys()))
 
-            for tid, amount in step_work.remaining_inputs().items():
-                amount -= batch_inputs.get(tid, 0)
-                # For intermediates, acquire only the portion the saved plan expects from stock.
-                # The rest is supplied by this plan's own production steps.
-                if tid in work:
-                    amount = min(amount, step_work.stock[tid] - batch_stock.get(tid, 0))
-                require(tid, amount, scope, production)
+    for label, step_work, scope, batch, produced in pending_steps:
+        batch_inputs, batch_stock = {}, Counter()
+        if batch is not None:
+            runs, batch_inputs, match = batch
+            transfers = needs_delivery = False
+            for tid, row in match.items():
+                for (location, kind, _), amount in row["allocations"].items():
+                    transfers |= location != scope.destination_id
+                    needs_delivery |= kind == AWAITING_DELIVERY
+                    if kind == STOCK:
+                        batch_stock[tid] += amount
+            ready.append(dict(label, runs=runs, transfers=transfers, needs_delivery=needs_delivery))
+        for tid, amount in step_work.remaining_inputs().items():
+            amount -= batch_inputs.get(tid, 0)
+            # Intermediate output that this plan will make does not need purchasing.
+            if tid in produced:
+                amount = min(amount, step_work.stock[tid] - batch_stock[tid])
+            require(tid, amount, scope, label["plan"])
 
     shortages = []
+    stock = reservations.remaining_stock()
     for tid, rows in requirements.items():
         piles = stock.get(tid, {})
         allocate_location_stock(rows, piles)

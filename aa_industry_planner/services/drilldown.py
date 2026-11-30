@@ -6,6 +6,7 @@ from decimal import Decimal
 from django.conf import settings
 from django.utils.dateparse import parse_datetime
 
+from aa_industry_planner.engine import PlanningError
 from aa_industry_planner.models import Activity, JobAllocation
 
 from .costs import (
@@ -27,15 +28,20 @@ def plan_drilldown(user, production, steps):
     saved = production.snapshot
     quotes = saved.get("market_prices", {})
     markets = saved_market_prices(quotes)
-    _, full = calculate_targets(
-        user,
-        {item.pk: amount for item, amount in production.targets},
-        use_inventory=False,
-        default_me=production.default_material_efficiency,
-        default_te=production.default_time_efficiency,
-        blueprint_overrides=saved_blueprint_overrides(production),
-        buy_item_ids=set(map(int, saved.get("purchase_choices", {}))),
-    )
+    full = saved.get("full_production")
+    legacy_estimate = full is None
+    if legacy_estimate:
+        _, full = calculate_targets(
+            user,
+            {item.pk: amount for item, amount in production.targets},
+            use_inventory=False,
+            default_me=production.default_material_efficiency,
+            default_te=production.default_time_efficiency,
+            blueprint_overrides=saved_blueprint_overrides(production),
+            buy_item_ids=set(map(int, saved.get("purchase_choices", {}))),
+        )
+    if "error" in full:
+        raise PlanningError(full["error"])
     work, _ = remaining_work(
         steps,
         target_demand=target_production(saved),
@@ -133,6 +139,7 @@ def plan_drilldown(user, production, steps):
         build_cost[side] = dict(materials=materials, total=total_cost(materials, estimated_fee))
     return dict(
         steps=rows,
+        legacy_estimate=legacy_estimate,
         completed=states["complete"],
         covered=states["stock"],
         outstanding=states["active"] + states["blocked"],

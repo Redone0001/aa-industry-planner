@@ -15,6 +15,7 @@
 <section class="aip-panel card">
   <h3 class="h5">Full production estimate</h3>
   <p class="small">Estimates cover the entire build before stock and job progress. Step status reflects the saved plan. Covered steps are satisfied by stock or downstream work.</p>
+  {% if drilldown.legacy_estimate %}<p class="text-warning">This older plan uses current recipes, facilities and fee inputs for this estimate. {% if plan.archived %}Restore and refresh the plan to save a full estimate.{% else %}Refresh the plan to save a full estimate.{% endif %}</p>{% endif %}
   <div class="table-responsive mb-3">
     <table class="table table-sm align-middle mb-0">
       <thead><tr><th scope="col">Build cost (ISK)</th>{% for side in drilldown.build_cost %}<th scope="col" class="number text-nowrap">Jita {{ side }}</th>{% endfor %}</tr></thead>

@@ -1,9 +1,16 @@
-from collections import defaultdict
+from collections import Counter, defaultdict
+from dataclasses import dataclass
 
 from django.db.models import Count
 from django.db.models.functions import Coalesce
 
-from aa_industry_planner.models import Asset, IndustryJob, InventorySource, ManualStock
+from aa_industry_planner.models import (
+    Asset,
+    IndustryJob,
+    InventorySource,
+    JobAllocation,
+    ManualStock,
+)
 from aa_industry_planner.providers import missing_scopes
 
 
@@ -120,6 +127,85 @@ def stock_at_locations(sources, known_locations, assets):
     return {tid: dict(amounts) for tid, amounts in totals.items()}
 
 
+@dataclass
+class PlanningStock:
+    by_location: dict
+    imported: dict
+    asset_dates: dict
+
+
+def planning_stock(user, locations, *, job_sources=None, assets=None):
+    """Build the shared inventory view, removing draws newer than an asset snapshot."""
+    from .scheduling import job_materials
+
+    if job_sources is None:
+        job_sources = authorized_sources(user)
+    asset_dates = asset_snapshot_dates(job_sources)
+    sources = job_sources.filter(include_in_planning=True)
+    if assets is None:
+        assets = assets_at_locations(sources, locations)
+    declared = defaultdict(Counter)
+    for tid, location, timestamp, quantity in manual_stock_at_locations(
+        sources, locations
+    ).values_list("item_type_id", "facility__structure_id", "declared_at", "quantity"):
+        declared[tid, location][timestamp] += quantity
+    imported = defaultdict(Counter)
+    for asset, location in assets:
+        if location in locations and not asset["is_blueprint_copy"]:
+            imported[asset["source_id"], location][asset["type_id"]] += asset["quantity"]
+
+    installs = (
+        JobAllocation.objects.filter(
+            step__plan__user=user,
+            job__source_id__in=asset_dates,
+            job__status__in=["active", "paused", "ready", "delivered"],
+            job__facility_id__in=locations,
+        )
+        .select_related("job", "step__plan")
+        .defer("step__plan__snapshot", "step__plan__refresh_backup")
+        .order_by("job__start_date", "job__job_id")
+    )
+    for allocation in installs:
+        job, step = allocation.job, allocation.step
+        source_id = job.corporation_asset_source_id or job.source_id
+        asset_date = asset_dates.get(source_id)
+        if job.blueprint_type_id != step.blueprint_type_id or (
+            asset_date and job.start_date <= asset_date
+        ):
+            continue
+        # With no ESI timestamp, use plan creation as the baseline for installed jobs.
+        piles = (
+            imported[source_id, job.facility_id]
+            if job.start_date > (asset_date or step.plan.created_at)
+            else Counter()
+        )
+        for tid, amount in job_materials(step, job.runs).items():
+            used = min(amount, piles[tid])
+            if used:
+                piles[tid] -= used
+            remaining = amount - used
+            declared_piles = declared.get((tid, job.facility_id), {})
+            dated_piles = sorted(
+                declared_piles, key=lambda timestamp: timestamp or step.plan.calculated_at
+            )
+            for timestamp in dated_piles:
+                if not remaining or (timestamp or step.plan.calculated_at) >= job.start_date:
+                    break
+                used = min(remaining, declared_piles[timestamp])
+                declared_piles[timestamp] -= used
+                remaining -= used
+
+    stock = defaultdict(Counter)
+    for (tid, location), amounts in declared.items():
+        if quantity := sum(amounts.values()):
+            stock[tid][location] += quantity
+    for (_, location), piles in imported.items():
+        for tid, quantity in piles.items():
+            if quantity:
+                stock[tid][location] += quantity
+    return PlanningStock(stock, imported, asset_dates)
+
+
 def inventory_by_location(user, locations=None, *, include_elsewhere=False):
     from .locations import InventoryLocations
 
@@ -131,11 +217,12 @@ def inventory_by_location(user, locations=None, *, include_elsewhere=False):
     )
 
 
-def inventory_totals(user, locations=None):
+def inventory_totals(user, locations=None, *, stock=None):
     from .locations import InventoryLocations
 
     locations = locations or InventoryLocations(user)
-    stock = inventory_by_location(user, locations)
+    if stock is None:
+        stock = inventory_by_location(user, locations)
     totals = {}
     locations.prime_items(stock)
     for tid, amounts in stock.items():

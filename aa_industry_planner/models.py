@@ -624,6 +624,7 @@ class IndustryJob(models.Model):
     start_date = models.DateTimeField()
     end_date = models.DateTimeField()
     completed_date = models.DateTimeField(null=True, blank=True)
+    status_reported_at = models.DateTimeField(null=True, blank=True)
     cost = models.DecimalField(max_digits=24, decimal_places=2, null=True)
     updated_at = models.DateTimeField(auto_now=True)
 

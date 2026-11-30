@@ -31,12 +31,14 @@ def test_asset_import_uses_all_pages_and_passes_token_object():
 def test_job_import_requests_completed_jobs():
     source = Mock(kind="character", owner_id=90000001, token=object())
     client = Mock()
-    client.Industry.GetCharactersCharacterIdIndustryJobs.return_value.results.return_value = []
+    operation = client.Industry.GetCharactersCharacterIdIndustryJobs.return_value
+    operation.results.return_value = ([], Mock(headers={}))
     with patch.object(esi, "_client", client):
         assert ESI().jobs(source) == []
     client.Industry.GetCharactersCharacterIdIndustryJobs.assert_called_once_with(
         character_id=90000001, include_completed=True, token=source.token
     )
+    operation.results.assert_called_once_with(use_etag=False, return_response=True)
 
 
 def test_requested_scopes_match_the_reviewed_ccp_endpoint_contract():

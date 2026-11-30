@@ -69,7 +69,7 @@ def stock_requirement(quantity, scope, consumer_id=None):
     )
 
 
-def allocate_location_stock(requirements, available):
+def allocate_location_stock(requirements, available, *, physical_location=None):
     """Maximum stock coverage with shared storage capacities; each pile is used once."""
     locations = sorted(loc for loc, quantity in available.items() if quantity > 0)
     location_set = set(locations)
@@ -90,7 +90,11 @@ def allocate_location_stock(requirements, available):
         # Prefer stock already at the destination before drawing from storage.
         eligible = sorted(
             set(requirement["location_ids"]) & location_set,
-            key=lambda loc: (loc != requirement["destination_id"], loc),
+            key=lambda loc: (
+                (physical_location(loc) if physical_location else loc)
+                != requirement["destination_id"],
+                loc,
+            ),
         )
         for loc in eligible:
             link = edge(index, location_nodes[loc], requirement["quantity"])

@@ -87,6 +87,12 @@ def compatible(job, step):
     )
 
 
+def credited_job_output(job, step, output):
+    if job.status == "delivered":
+        output -= step.details.get("delivered_stock_credit", {}).get(str(job.job_id), 0)
+    return max(0, output)
+
+
 @transaction.atomic
 def allocate_job(user, job_id, step_id, *, refresh_progress=True, reassign=False):
     job = IndustryJob.objects.select_for_update().get(
@@ -111,7 +117,10 @@ def allocate_job(user, job_id, step_id, *, refresh_progress=True, reassign=False
         .aggregate(total=Sum("quantity"))["total"]
         or 0
     )
-    quantity = min(job_output(job), max(0, step.output_quantity - assigned))
+    quantity = min(
+        credited_job_output(job, step, job_output(job)),
+        max(0, step.output_quantity - assigned),
+    )
     if not quantity:
         raise ValueError("This step is already covered or the job has no known output.")
     JobAllocation.objects.update_or_create(
@@ -165,7 +174,10 @@ def update_progress(user, *, extra_step_ids=()):
                 "ready",
                 "delivered",
             }:
-                quantity = min(outputs[job.pk], max(0, step.output_quantity - completed - ongoing))
+                quantity = min(
+                    credited_job_output(job, step, outputs[job.pk]),
+                    max(0, step.output_quantity - completed - ongoing),
+                )
                 if job.finished:
                     completed += quantity
                 else:
