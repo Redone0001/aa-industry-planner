@@ -60,14 +60,16 @@
 </details>
 {% endif %}
 
-<section class="aip-panel card" id="production-sequence" data-step-sequence><div class="aip-section-heading"><h2 class="h5">Production sequence</h2><span class="text-body-secondary" data-step-filter-count role="status">{{ steps|length }} steps · inputs first</span></div>
+<section class="aip-panel card" id="production-sequence" data-step-sequence><div class="aip-section-heading"><h2 class="h5">Production sequence</h2><span class="text-body-secondary" data-step-filter-count role="status">{{ sequence_steps|length }} steps · inputs first</span></div>
 <div class="aip-actions aip-filter-actions mb-3" role="group" aria-label="Show production steps" data-step-filter-controls hidden>
   <button class="btn btn-outline-primary btn-sm active" type="button" data-step-filter="all" aria-pressed="true">All steps</button>
   <button class="btn btn-outline-primary btn-sm" type="button" data-step-filter="remaining" aria-pressed="false">To complete</button>
   <button class="btn btn-outline-primary btn-sm" type="button" data-step-filter="ready" aria-pressed="false">Inputs ready</button>
   <button class="btn btn-outline-primary btn-sm" type="button" data-step-filter="checked" aria-pressed="false">Checked reminders</button>
 </div>
-{% for step in steps %}{% include 'aa_industry_planner/plan_step.html' %}{% empty %}<div class="aip-empty compact"><h3 class="h6">No production steps needed</h3><p>The requested output is already in inventory or is configured as a buy/import input.</p></div>{% endfor %}
+{% for step in sequence_steps %}
+  {% if step.historical %}{% include 'aa_industry_planner/retained_plan_step.html' %}{% else %}{% include 'aa_industry_planner/plan_step.html' %}{% endif %}
+{% empty %}<div class="aip-empty compact"><h3 class="h6">No production steps needed</h3><p>The requested output is already in inventory or is configured as a buy/import input.</p></div>{% endfor %}
 <div class="aip-empty compact" data-step-filter-empty hidden><h3 class="h6">No steps match this filter</h3><button class="btn btn-secondary btn-sm" type="button" data-step-filter-reset>Show all steps</button></div>
 {% if covered_steps %}<details class="aip-details"><summary>{{ covered_steps|length }} production step{{ covered_steps|length|pluralize }} covered by purchases</summary><ul>{% for item in covered_steps %}<li>{{ item.name }}</li>{% endfor %}</ul></details>{% endif %}
 {% if job_history %}{% include 'aa_industry_planner/plan_job_history.html' %}{% endif %}

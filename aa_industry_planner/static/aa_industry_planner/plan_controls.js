@@ -22,7 +22,7 @@
     let activeFilter = allSteps;
     const filters = {
       all: () => true,
-      remaining: step => Number(step.dataset.progress) < 100,
+      remaining: step => step.dataset.retained !== "true" && Number(step.dataset.progress) < 100,
       ready: step => step.dataset.state === "ready",
       checked: step => step.classList.contains("is-reviewed"),
     };

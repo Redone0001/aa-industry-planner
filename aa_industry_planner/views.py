@@ -104,6 +104,7 @@ from .services.presentation import (
     plan_materials,
     plan_progress,
     plan_views,
+    retained_step_status,
     visible_stock_details,
 )
 from .services.production_queue import production_queue as build_production_queue
@@ -554,6 +555,17 @@ def _plan_page(request, production, settings_form=None, blueprints_formset=None)
         step.profitability = {
             side: values.get(str(step.item_type_id)) for side, values in cost["steps"].items()
         }
+    retained = list(
+        production.steps.filter(historical=True).select_related("item_type").defer("details")
+    )
+    for step in retained:
+        step.checked = step.item_type_id in checked
+        step.state, step.state_label = retained_step_status(snapshot, step.item_type_id)
+    retained_ids = {step.item_type_id for step in retained}
+    order = {item_id: index for index, item_id in enumerate(snapshot.get("order", []))}
+    sequence_steps = sorted(
+        [*steps, *retained], key=lambda step: order.get(step.item_type_id, len(order))
+    )
     visible_jobs = IndustryJob.objects.filter(
         user=request.user, source__in=job_sources, allocation__isnull=True
     ).exclude(status__in=["cancelled", "reverted"])
@@ -564,6 +576,7 @@ def _plan_page(request, production, settings_form=None, blueprints_formset=None)
         "plan",
         plan=production,
         steps=steps,
+        sequence_steps=sequence_steps,
         job_history=job_history,
         progress=plan_progress(steps),
         jobs_to_deliver=sum(a.quantity > 0 and a.job.status == "ready" for a in job_history),
@@ -581,7 +594,9 @@ def _plan_page(request, production, settings_form=None, blueprints_formset=None)
             (
                 n
                 for n in graph_nodes.values()
-                if n["covered_step"] and str(n["id"]) not in purchase_choices
+                if n["covered_step"]
+                and n["id"] not in retained_ids
+                and str(n["id"]) not in purchase_choices
             ),
             key=lambda n: n["name"].casefold(),
         ),
@@ -1033,7 +1048,8 @@ def unlink_job(request, pk):
 @require_POST
 def check_plan_item(request, pk, item_id):
     production = get_object_or_404(ProductionPlan, pk=pk, user=request.user, archived=False)
-    if str(item_id) not in production.snapshot.get("nodes", {}):
+    retained = production.steps.filter(historical=True, item_type_id=item_id).exists()
+    if not retained and str(item_id) not in production.snapshot.get("nodes", {}):
         raise Http404
     checked = request.POST.get("checked") == "on"
     PlanChecklistItem.objects.update_or_create(
@@ -1041,7 +1057,8 @@ def check_plan_item(request, pk, item_id):
     )
     if request.headers.get("Accept") == "application/json":
         return JsonResponse({"checked": checked, "item_id": item_id})
-    return redirect(reverse("aa_industry_planner:plan", args=[pk]) + f"#tree-node-{item_id}")
+    anchor = f"retained-step-{item_id}" if retained else f"tree-node-{item_id}"
+    return redirect(reverse("aa_industry_planner:plan", args=[pk]) + f"#{anchor}")
 
 
 @planner_access

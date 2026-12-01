@@ -154,7 +154,7 @@ def production_queue(user, plans):
     reservations = BatchReservations(stock)
     pending_steps = []
     for production in plans:
-        steps = list(production.steps.all())
+        steps = [step for step in production.steps.all() if not step.historical]
         target_demand = target_production(production.snapshot)
         job_inputs = job_inputs_for_plan(steps, asset_dates, location_ids, target_demand)
         reservations.add_supply(job_inputs.delivered, DELIVERED, production.pk)

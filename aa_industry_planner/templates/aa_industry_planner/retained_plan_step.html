@@ -1,0 +1,15 @@
+{% load industry l10n %}
+<details class="aip-step {% if step.checked %}is-reviewed{% endif %}" data-step-collapse data-retained="true" data-progress="{{ step.progress }}" data-state="{{ step.state }}" data-review-item="{{ step.item_type_id }}" id="retained-step-{{ step.item_type_id|unlocalize }}">
+  <summary class="aip-step-summary">
+    <span class="aip-step-number badge text-bg-secondary rounded-circle" aria-hidden="true">–</span>
+    <span class="aip-step-title">
+      {% include 'aa_industry_planner/copy_name.html' with name=step.item_type.name name_class='aip-step-name fw-bold' only %}
+    </span>
+    <span class="aip-state-badge" data-state="{{ step.state }}">{{ step.state_label }}</span>
+    <span class="aip-step-caret" aria-hidden="true">▸</span>
+  </summary>
+  <div class="aip-step-body">
+    <p class="mb-1">Previously planned {{ step.output_quantity|quantity }} unit{{ step.output_quantity|pluralize }} over {{ step.runs|quantity }} run{{ step.runs|pluralize }}.</p>
+    {% include 'aa_industry_planner/checklist.html' with item_id=step.item_type_id item_name=step.item_type.name checked=step.checked %}
+  </div>
+</details>

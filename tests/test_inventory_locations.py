@@ -229,7 +229,8 @@ def test_root_output_only_uses_its_assigned_location_and_refresh_changes_the_sna
     assert production.snapshot["nodes"]["1"]["from_stock"] == 0
     refreshed, _ = refresh_plan(user, production.pk)
     assert refreshed.snapshot["nodes"]["1"]["from_stock"] == 1
-    assert not refreshed.steps.exists()
+    assert not refreshed.steps.filter(historical=False).exists()
+    assert refreshed.steps.get(item_type_id=1).historical
 
 
 def test_containers_resolve_to_the_structure_and_cycles_or_missing_parents_are_excluded(

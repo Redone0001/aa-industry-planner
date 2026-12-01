@@ -451,6 +451,7 @@ def save_blueprint_overrides(production, overrides):
 
 
 def write_steps(production, result, snapshot):
+    """Keep one row per item so a later refresh can reactivate an earlier step."""
     existing = {step.item_type_id: step for step in production.steps.all()}
     produced = []
     for t in result.order:
@@ -504,7 +505,6 @@ def reconcile_plan_links(production):
             allocation.quantity = quantity
             allocation.save(update_fields=["quantity"])
         remaining[step.pk] -= quantity
-    production.steps.filter(historical=True, allocations__isnull=True).delete()
     return detached
 
 

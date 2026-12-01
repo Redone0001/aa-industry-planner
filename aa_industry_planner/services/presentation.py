@@ -22,11 +22,25 @@ PADDING = 32
 
 
 def plan_progress(steps):
-    """Count each step in the production sequence once."""
+    """Count steps in the current production calculation."""
     states = Counter(step.state for step in steps)
     total = len(steps)
     completed, in_jobs = states["complete"], states["active"]
     return dict(total=total, completed=completed, in_jobs=in_jobs, waiting=total - completed - in_jobs)
+
+
+def retained_step_status(snapshot, item_type_id):
+    key = str(item_type_id)
+    node = snapshot.get("nodes", {}).get(key, {})
+    if node.get("from_stock") and not node.get("missing"):
+        return "stock", "In stock"
+    if key in snapshot.get("purchase_choices", {}):
+        return "purchase", "Planned purchase"
+    if node.get("missing"):
+        return "buy", "Buy / import"
+    if snapshot.get("before_purchases", {}).get(key, {}).get("runs"):
+        return "covered", "Covered by purchase"
+    return "covered", "No longer needed"
 
 
 def fee_presentation(details):

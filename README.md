@@ -27,13 +27,13 @@ The interface inherits the selected Alliance Auth theme (including Flatly, Darkl
 Requires Python 3.11+, Alliance Auth 5.6.x and its existing database, Redis, Celery worker and Beat infrastructure. Install from the public GitHub repository in the AA virtual environment:
 
 ```sh
-python -m pip install "aa-industry-planner @ git+https://github.com/Redone0001/aa-industry-planner.git@v0.10.16"
+python -m pip install "aa-industry-planner @ git+https://github.com/Redone0001/aa-industry-planner.git@v0.10.17"
 ```
 
 To include Discord Multiverse:
 
 ```sh
-python -m pip install "aa-industry-planner[discord] @ git+https://github.com/Redone0001/aa-industry-planner.git@v0.10.16"
+python -m pip install "aa-industry-planner[discord] @ git+https://github.com/Redone0001/aa-industry-planner.git@v0.10.17"
 ```
 
 The public HTTPS installation does not require GitHub authentication.
@@ -42,7 +42,7 @@ To upgrade an existing planner installation, activate the AA virtual environment
 
 ```sh
 python -m pip install --upgrade --no-deps \
-  "aa-industry-planner @ git+https://github.com/Redone0001/aa-industry-planner.git@v0.10.16"
+  "aa-industry-planner @ git+https://github.com/Redone0001/aa-industry-planner.git@v0.10.17"
 python manage.py migrate aa_industry_planner
 python manage.py collectstatic --noinput
 ```
@@ -53,7 +53,7 @@ Existing apps may require SDE 0.2.x. The planner supports that version and does 
 
 ```sh
 python -m pip install --upgrade \
-  "aa-industry-planner @ git+https://github.com/Redone0001/aa-industry-planner.git@v0.10.16" \
+  "aa-industry-planner @ git+https://github.com/Redone0001/aa-industry-planner.git@v0.10.17" \
   "django-eveonline-sde==0.2.0" \
   "django-esi==10.1.0" \
   "django-modeltranslation==0.19.17"
@@ -191,6 +191,8 @@ Readiness uses the latest authorized, included inventory at each step’s saved 
 Production steps start as compact rows: **item × planned output · runs**, with the availability colour, shared border and installation estimate. Click the row (or press Enter/Space) to reveal time, progress, reminders, location, materials, batches and linked jobs. Graph/tree/dependency links open the target step automatically, even when a filter hid it.
 
 **Completed job history** in the production sequence lists linked jobs that are ready to deliver or delivered, including jobs whose substeps no longer need production after a refresh. Rows marked **Earlier calculation** record what was produced. Current production quantities, costs and schedules use the latest calculation.
+
+**All steps** keeps previously planned steps visible after a refresh, including those now covered by inventory or planned purchases. They return to the active steps if a later calculation needs production again.
 
 **Full drill-down** saves the full production chain and estimated installation fees when you create or refresh the plan. The estimate uses the plan's targets, blueprint settings and purchase choices before applying inventory and job progress. Older plans show a labelled estimate using current settings until you refresh them. It shows the full step, job and run counts. Expand a step to see its material quantities, branch links, quantities produced or still to start, and installation fees. Completed steps use linked finished jobs. Covered steps need no further work because of stock or downstream progress in the saved plan. Estimated full-chain fees include the CCP / NPC and facility-owner amounts. Recorded fees come from linked jobs, including earlier calculations, and appear separately from the estimates.
 

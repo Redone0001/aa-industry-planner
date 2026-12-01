@@ -339,7 +339,7 @@ test('skill buttons copy each full list and expose the exact same list if clipbo
   assert.equal(status.textContent, 'Copy the selected skills manually.');
 });
 
-function filteredBrowser() {
+function filteredBrowser({retained = false} = {}) {
   const events={}, windowEvents={};
   const buttons = ['all', 'remaining', 'ready', 'checked'].map(value => filterButton('stepFilter', value, value === 'all'));
   const counter={}, empty={}, controls={}, reset={addEventListener(_,fn){this.click=fn;}};
@@ -349,6 +349,7 @@ function filteredBrowser() {
     {id:'step-3',dataset:{progress:'100',state:'complete'}},
     {id:'step-4',dataset:{progress:'0',state:'blocked'}},
   ];
+  if (retained) steps.push({id:'retained-step-5',dataset:{progress:'0',state:'stock',retained:'true'}});
   const reviewed = new Set(['step-3','step-4']);
   steps.forEach(step=>{
     step.classList={contains:()=>reviewed.has(step.id),toggle:(_,value)=>value?reviewed.add(step.id):reviewed.delete(step.id)};
@@ -392,6 +393,16 @@ test('step filters distinguish unfinished output, ready inputs and checked remin
   ui.filter('checked');
   assert.deepEqual(ui.visible(),['step-3','step-4']);
   assert.equal(ui.activeFilter(), 'checked');
+});
+
+test('retained steps stay in All steps and are excluded from work to complete',()=>{
+  const ui=filteredBrowser({retained:true});
+  assert.ok(ui.visible().includes('retained-step-5'));
+  ui.filter('remaining');
+  assert.deepEqual(ui.visible(),['step-1','step-2','step-4']);
+  ui.follow('#retained-step-5');
+  assert.equal(ui.activeFilter(),'all');
+  assert.equal(ui.steps[4].open,true);
 });
 
 test('unchecking the last reviewed step updates filtered results and exposes a reset',async()=>{

@@ -111,7 +111,16 @@ def test_root_purchase_keeps_only_final_output_on_the_buy_list_and_can_be_undone
     assert not response.context["steps"]
     assert b"No production jobs planned." in response.content
     assert b'aria-label="Production steps"' not in response.content
-    assert {row["id"] for row in response.context["covered_steps"]} == {2, 3, 4}
+    retained = {step.item_type_id: step.state_label for step in response.context["sequence_steps"]}
+    assert retained == {
+        1: "Planned purchase",
+        2: "Covered by purchase",
+        3: "Covered by purchase",
+        4: "Covered by purchase",
+    }
+    assert not response.context["covered_steps"]
+    review_url = reverse("aa_industry_planner:check_plan_item", args=[production.pk, 2])
+    assert client.post(review_url, {"checked": "on"}).url.endswith("#retained-step-2")
     assert client.post(root_url, {"action": "make"}).status_code == 302
     assert production.steps.count() == 4
 
@@ -340,6 +349,46 @@ def test_refresh_keeps_compatible_job_links_and_progress(user, source, recipes, 
     assert step.completed_quantity == 2
     assert step.progress == 100
     assert job.allocation.step_id == step.pk
+
+
+def test_refresh_keeps_stock_covered_steps_without_jobs_in_the_sequence(
+    user, types, assigned_facility, client
+):
+    add_recipe(types, 1, {2: 2})
+    add_recipe(types, 2, {5: 3})
+    plan = create_plan(user, 1, 1, default_me=0)
+    component = plan.steps.get(item_type_id=2)
+    stock = ManualStock.objects.create(
+        source=InventorySource.objects.create(user=user, kind="manual", name="Stock"),
+        item_type=types[2],
+        facility=assigned_facility,
+        quantity=2,
+    )
+    client.force_login(user)
+    refresh_url = reverse("aa_industry_planner:refresh_plan", args=[plan.pk])
+    url = reverse("aa_industry_planner:plan", args=[plan.pk])
+    for _ in range(2):
+        assert client.post(refresh_url).status_code == 302
+        page = client.get(url)
+        assert [step.item_type_id for step in page.context["steps"]] == [1]
+        retained, parent = page.context["sequence_steps"]
+        assert (retained.pk, retained.historical, retained.state_label) == (
+            component.pk,
+            True,
+            "In stock",
+        )
+        assert parent.item_type_id == 1
+        assert b'id="retained-step-2"' in page.content
+        assert not page.context["multibuy"]
+
+    stock.delete()
+    assert client.post(refresh_url).status_code == 302
+    page = client.get(url)
+    component, parent = page.context["sequence_steps"]
+    assert [step.item_type_id for step in page.context["steps"]] == [2, 1]
+    assert component.pk == retained.pk and not component.historical
+    assert b'id="retained-step-2"' not in page.content
+    assert page.context["multibuy"] == "Raw input 6"
 
 
 def test_refresh_preserves_completed_subjobs_when_stock_covers_the_step_and_is_used_later(
