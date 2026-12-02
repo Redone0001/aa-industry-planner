@@ -1,4 +1,5 @@
 {% extends 'aa_industry_planner/base.html' %}
+{% block industry_page_class %} aip-configuration-page{% endblock %}
 {% block industry_content %}
 <div class="aip-config">
   <header class="aip-config-heading">
@@ -84,7 +85,7 @@
           <div class="aip-actions">
             <form id="storage-{{ storage.location_id|stringformat:'d' }}" method="post" action="{% url 'aa_industry_planner:set_activity_storage' storage.location_id %}">
               {% csrf_token %}
-              <button class="btn btn-secondary btn-sm" aria-label="Save activities for {{ storage.name }}">Save activities</button>
+              <button class="btn btn-outline-secondary btn-sm" aria-label="Save activities for {{ storage.name }}">Save activities</button>
             </form>
             {% if storage.saved_id %}
               <form method="post" action="{% url 'aa_industry_planner:delete_saved_storage_location' storage.saved_id %}">
@@ -122,7 +123,7 @@
             {% for policy in policies %}
               <tr>
                 <th scope="row">{{ policy.item_type.name }}</th>
-                <td>{% if policy.buy %}<span class="badge text-bg-warning">Buy / import</span>{% else %}<span class="badge text-bg-secondary">Produce</span>{% endif %}</td>
+                <td><span class="badge">{% if policy.buy %}Buy / import{% else %}Produce{% endif %}</span></td>
                 <td>{{ policy.blueprint_type.name|default:'Automatic' }}</td>
                 <td><form method="post" action="{% url 'aa_industry_planner:delete_policy' policy.pk %}">{% csrf_token %}<button class="btn btn-link btn-sm" aria-label="Reset policy for {{ policy.item_type.name }}">Reset</button></form></td>
               </tr>

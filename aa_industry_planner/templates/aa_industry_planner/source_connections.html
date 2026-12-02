@@ -9,7 +9,7 @@
     </div>
     <div class="aip-actions">
       <a class="btn btn-primary" href="{% url 'aa_industry_planner:connect_character' %}"><i class="fa-solid fa-plus me-1" aria-hidden="true"></i>Connect character</a>
-      {% if perms.aa_industry_planner.use_corporation_data %}<a class="btn btn-secondary" href="{% url 'aa_industry_planner:connect_corporation' %}">Connect corporation</a>{% endif %}
+      {% if perms.aa_industry_planner.use_corporation_data %}<a class="btn btn-outline-secondary" href="{% url 'aa_industry_planner:connect_corporation' %}">Connect corporation</a>{% endif %}
     </div>
   </div>
   {% for source in sources %}
@@ -20,11 +20,11 @@
         {% include 'aa_industry_planner/source_status.html' %}
       </div>
       <div class="aip-actions">
-        <span class="badge {% if source.include_in_planning %}text-bg-success{% else %}text-bg-secondary{% endif %}">{% if source.include_in_planning %}Included{% else %}Excluded{% endif %}</span>
+        <span class="badge">{% if source.include_in_planning %}Included{% else %}Excluded{% endif %}</span>
         <form method="post" action="{% url 'aa_industry_planner:source_action' source.pk %}">
           {% csrf_token %}<input type="hidden" name="return_to" value="configuration">
-          {% if source.kind != 'manual' and source.connected %}<button class="btn btn-secondary btn-sm" name="action" value="refresh">Refresh</button>{% endif %}
-          <button class="btn btn-secondary btn-sm" name="action" value="include">{% if source.include_in_planning %}Exclude{% else %}Include{% endif %}</button>
+          {% if source.kind != 'manual' and source.connected %}<button class="btn btn-outline-secondary btn-sm" name="action" value="refresh">Refresh</button>{% endif %}
+          <button class="btn btn-outline-secondary btn-sm" name="action" value="include">{% if source.include_in_planning %}Exclude{% else %}Include{% endif %}</button>
           <button class="btn btn-link btn-sm" name="action" value="disconnect">Disconnect</button>
         </form>
       </div>

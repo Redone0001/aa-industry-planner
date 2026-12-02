@@ -3,7 +3,7 @@
 {% block page_title %}{% trans 'Industry Planner' %}{% endblock %}
 {% block extra_css %}<link rel="stylesheet" href="{% static 'aa_industry_planner/industry.css' %}?v={{ industry_version }}">{% endblock %}
 {% block content %}
-<div class="aip" data-type-search-url="{% url 'aa_industry_planner:type_search' %}">
+<div class="aip{% block industry_page_class %}{% endblock %}" data-type-search-url="{% url 'aa_industry_planner:type_search' %}">
   <header class="aip-header">
     <div><h1 class="h3 mb-2"><i class="fa-solid fa-industry me-2" aria-hidden="true"></i>{% trans 'Industry Planner' %}</h1><p class="text-body-secondary mb-0">{% trans 'From raw materials to the next finished build.' %}</p></div>
     <a class="btn btn-primary" href="{% url 'aa_industry_planner:plans' %}"><span aria-hidden="true">＋</span> {% trans 'New production plan' %}</a>
