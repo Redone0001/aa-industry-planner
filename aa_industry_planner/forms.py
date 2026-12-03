@@ -2,6 +2,7 @@ from django import forms
 from django.core.exceptions import ValidationError
 from eve_sde.models import ItemType
 
+from .engine import MAX_PLAN_QUANTITY
 from .industry import bonus_family_choices, family_activity
 from .models import (
     MAX_BLUEPRINT_RUNS_PER_JOB,
@@ -65,7 +66,7 @@ class StyledFormMixin:
 
 class PlanTargetForm(StyledFormMixin, forms.Form):
     item_type = TypeField(label="Item to produce")
-    quantity = forms.IntegerField(min_value=1, max_value=10**12, initial=1)
+    quantity = forms.IntegerField(min_value=1, max_value=MAX_PLAN_QUANTITY, initial=1)
 
 
 PlanTargetFormSet = forms.formset_factory(
@@ -110,6 +111,62 @@ class PlanSettingsForm(StyledFormMixin, forms.ModelForm):
         labels = {
             "default_material_efficiency": "Default blueprint ME (%)",
             "default_time_efficiency": "Default blueprint TE (%)",
+        }
+
+
+class PlanQuantitiesForm(forms.Form):
+    revision = forms.CharField(widget=forms.HiddenInput, max_length=40)
+
+    def __init__(self, *args, production, intermediates, **kwargs):
+        super().__init__(*args, **kwargs)
+        saved = production.snapshot.get("intermediate_quantities", {})
+        nodes = production.snapshot.get("nodes", {})
+        self.initial["revision"] = production.calculated_at.isoformat()
+        self.target_fields = {}
+        self.intermediate_fields = {}
+        for item, amount in production.targets:
+            self.target_fields[item.pk] = self._add_quantity(
+                f"target_{item.pk}", item.name, amount, required=True
+            )
+        for tid, name in sorted(intermediates.items(), key=lambda row: row[1].casefold()):
+            required = nodes.get(str(tid), {}).get("required", 0)
+            self.intermediate_fields[tid] = self._add_quantity(
+                f"intermediate_{tid}",
+                name,
+                saved.get(str(tid)),
+                required=False,
+                help_text=f"{required:,} units in the current calculation." if required else "",
+            )
+
+    def _add_quantity(self, key, label, amount, *, required, help_text=""):
+        attrs = {"class": "form-control"}
+        if not required:
+            attrs["placeholder"] = "Automatic"
+        self.fields[key] = forms.IntegerField(
+            label=label,
+            initial=amount,
+            min_value=1,
+            max_value=MAX_PLAN_QUANTITY,
+            required=required,
+            help_text=help_text,
+            widget=forms.NumberInput(attrs=attrs),
+        )
+        return self[key]
+
+    def changes(self):
+        changed = set(self.changed_data)
+        return {
+            "target_quantities": {
+                tid: self.cleaned_data[field.name]
+                for tid, field in self.target_fields.items()
+                if field.name in changed
+            },
+            "intermediate_quantities": {
+                tid: self.cleaned_data[field.name]
+                for tid, field in self.intermediate_fields.items()
+                if field.name in changed
+            },
+            "quantity_revision": self.cleaned_data["revision"],
         }
 
 

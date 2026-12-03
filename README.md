@@ -27,13 +27,13 @@ The interface inherits the selected Alliance Auth theme (including Flatly, Darkl
 Requires Python 3.11+, Alliance Auth 5.6.x and its existing database, Redis, Celery worker and Beat infrastructure. Install from the public GitHub repository in the AA virtual environment:
 
 ```sh
-python -m pip install "aa-industry-planner @ git+https://github.com/Redone0001/aa-industry-planner.git@v0.10.18"
+python -m pip install "aa-industry-planner @ git+https://github.com/Redone0001/aa-industry-planner.git@v0.10.19"
 ```
 
 To include Discord Multiverse:
 
 ```sh
-python -m pip install "aa-industry-planner[discord] @ git+https://github.com/Redone0001/aa-industry-planner.git@v0.10.18"
+python -m pip install "aa-industry-planner[discord] @ git+https://github.com/Redone0001/aa-industry-planner.git@v0.10.19"
 ```
 
 The public HTTPS installation does not require GitHub authentication.
@@ -42,7 +42,7 @@ To upgrade an existing planner installation, activate the AA virtual environment
 
 ```sh
 python -m pip install --upgrade --no-deps \
-  "aa-industry-planner @ git+https://github.com/Redone0001/aa-industry-planner.git@v0.10.18"
+  "aa-industry-planner @ git+https://github.com/Redone0001/aa-industry-planner.git@v0.10.19"
 python manage.py migrate aa_industry_planner
 python manage.py collectstatic --noinput
 ```
@@ -53,7 +53,7 @@ Existing apps may require SDE 0.2.x. The planner supports that version and does 
 
 ```sh
 python -m pip install --upgrade \
-  "aa-industry-planner @ git+https://github.com/Redone0001/aa-industry-planner.git@v0.10.18" \
+  "aa-industry-planner @ git+https://github.com/Redone0001/aa-industry-planner.git@v0.10.19" \
   "django-eveonline-sde==0.2.0" \
   "django-esi==10.1.0" \
   "django-modeltranslation==0.19.17"
@@ -189,6 +189,8 @@ Readiness uses the latest authorized, included inventory at each step’s saved 
 **Waiting for jobs** means active or paused jobs linked to the same plan cover every remaining shortfall at an eligible production or storage location. Any quantity still uncovered shows **Missing inputs**. The planner allocates materials to steps that can start first, then assigns the remaining supplies and running output to waiting steps in production order.
 
 Production steps start as compact rows: **item × planned output · runs**, with the availability colour, shared border and installation estimate. Click the row (or press Enter/Space) to reveal time, progress, reminders, location, materials, batches and linked jobs. Graph/tree/dependency links open the target step automatically, even when a filter hid it.
+
+Open **Edit quantities** on an active plan to update any final output or set a minimum quantity for an intermediate step. The intermediate minimum includes units needed by downstream steps and can be covered by stock, production or planned purchases. Leave it blank to return to the calculated quantity. Saving recalculates the chain in place and retains compatible job links.
 
 **Completed job history** in the production sequence lists linked jobs that are ready to deliver or delivered, including jobs whose substeps no longer need production after a refresh. Rows marked **Earlier calculation** record what was produced. Current production quantities, costs and schedules use the latest calculation.
 

@@ -245,6 +245,9 @@ def plan_views(snapshot, steps, checked=(), *, remaining=None):
     roots = [int(row["type_id"]) for row in snapshot.get("targets", [])] or [
         int(snapshot["product_id"])
     ]
+    intermediate_roots = [int(row["type_id"]) for row in snapshot.get("intermediate_targets", [])]
+    outputs = [*roots, *intermediate_roots]
+    output_ids = set(outputs)
     nodes = {}
     for key in raw | baseline:
         tid = int(key)
@@ -253,7 +256,7 @@ def plan_views(snapshot, steps, checked=(), *, remaining=None):
         original = baseline.get(key, {})
         required = row.get("required", 0)
         covered_quantity = max(0, original.get("required", 0) - saved.get("required", 0))
-        if tid not in roots and not (required or covered_quantity):
+        if tid not in output_ids and not (required or covered_quantity):
             continue
         context = row.get("context") or {}
         recipe = row.get("recipe") or {}
@@ -326,8 +329,8 @@ def plan_views(snapshot, steps, checked=(), *, remaining=None):
         }
     edges, children, parents = [], defaultdict(list), defaultdict(list)
     active_inputs = set()
-    connected = set(roots)
-    pending = list(roots)
+    connected = output_ids.copy()
+    pending = outputs.copy()
     for tid in pending:
         row = remaining.get(str(tid), {})
         saved = raw.get(str(tid), {})
@@ -352,6 +355,8 @@ def plan_views(snapshot, steps, checked=(), *, remaining=None):
                 if amount:
                     active_inputs.add(child)
     nodes = {tid: node for tid, node in nodes.items() if tid in connected}
+    independent_intermediates = set(intermediate_roots) - active_inputs
+    roots.extend(tid for tid in intermediate_roots if tid in independent_intermediates)
     indegree = {tid: len(parents[tid]) for tid in nodes}
     queue = deque(tid for tid in nodes if not indegree[tid])
     depth = dict.fromkeys(nodes, 0)
@@ -391,13 +396,15 @@ def plan_views(snapshot, steps, checked=(), *, remaining=None):
                 x=PADDING + level * (NODE_WIDTH + COLUMN_GAP),
                 y=(height - column_height) / 2 + index * (NODE_HEIGHT + ROW_GAP),
                 depth=level,
-                shared=len(parents[tid]) + (tid in roots) > 1,
+                shared=len(parents[tid]) + (tid in output_ids) > 1,
             )
     seen = set()
 
     def branch(tid, edge=None, level=0):
         reference = tid in seen or (
-            edge is not None and not edge["quantity"] and tid in active_inputs
+            edge is not None
+            and not edge["quantity"]
+            and (tid in active_inputs or tid in independent_intermediates)
         )
         if not reference:
             seen.add(tid)

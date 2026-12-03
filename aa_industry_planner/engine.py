@@ -6,6 +6,7 @@ from decimal import ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_UP, Decimal
 from math import ceil
 
 D = Decimal
+MAX_PLAN_QUANTITY = 10**12
 
 
 class PlanningError(ValueError):
@@ -256,11 +257,18 @@ def plan_targets(
     *,
     stock_by_location=None,
     target_scopes=None,
+    intermediate_quantities=None,
 ):
     if not targets:
         raise PlanningError("Add at least one item to the plan.")
-    if any(not 0 < quantity <= 10**12 for quantity in targets.values()):
-        raise PlanningError("Quantity must be between 1 and 1,000,000,000,000.")
+    intermediate_quantities = intermediate_quantities or {}
+    if targets.keys() & intermediate_quantities.keys():
+        raise PlanningError("Edit final output quantities in the final outputs section.")
+    if any(not 0 < quantity <= MAX_PLAN_QUANTITY for quantity in targets.values()) or any(
+        type(quantity) is not int or not 1 <= quantity <= MAX_PLAN_QUANTITY
+        for quantity in intermediate_quantities.values()
+    ):
+        raise PlanningError(f"Quantity must be between 1 and {MAX_PLAN_QUANTITY:,}.")
     stock, buy, prices = stock or {}, set(buy or ()), prices or {}
     recipes, graph, visiting = {}, {}, set()
 
@@ -288,7 +296,7 @@ def plan_targets(
             visit(child)
         visiting.remove(type_id)
 
-    for product_id in targets:
+    for product_id in (*targets, *intermediate_quantities):
         visit(product_id)
     indegree = defaultdict(int)
     for children in graph.values():
@@ -306,12 +314,20 @@ def plan_targets(
 
     demand, nodes = defaultdict(int, targets), {}
     requirements = defaultdict(list)
+    target_scopes = target_scopes or {}
     if stock_by_location is not None:
         for product_id, quantity in targets.items():
-            scope = (target_scopes or {}).get(product_id, StockScope())
+            scope = target_scopes.get(product_id, StockScope())
             requirements[product_id].append(stock_requirement(quantity, scope))
     for type_id in order:
         required = demand[type_id]
+        # Consumer demand is already known here, including demand from other overrides.
+        extra = intermediate_quantities.get(type_id, 0) - required
+        if extra > 0:
+            required += extra
+            if stock_by_location is not None:
+                scope = target_scopes.get(type_id, StockScope())
+                requirements[type_id].append(stock_requirement(extra, scope))
         allocated = (
             allocate_location_stock(requirements[type_id], stock_by_location.get(type_id, {}))
             if stock_by_location is not None

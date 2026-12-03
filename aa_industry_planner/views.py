@@ -30,6 +30,7 @@ from .forms import (
     NotificationPreferencesForm,
     OperationsForm,
     PlanForm,
+    PlanQuantitiesForm,
     PlanSettingsForm,
     PlanTargetFormSet,
     PolicyForm,
@@ -96,7 +97,7 @@ from .services.locations import (
     lookup_storage_name,
     storage_choices,
 )
-from .services.planning import create_plan_for_targets
+from .services.planning import create_plan_for_targets, intermediate_items
 from .services.planning import refresh_plan as refresh_production_plan
 from .services.presentation import (
     fee_presentation,
@@ -247,6 +248,34 @@ def production_queue(request):
 def plan_detail(request, pk):
     production = get_object_or_404(user_plans(request.user), pk=pk)
     return _plan_page(request, production)
+
+
+@planner_access
+@require_http_methods(["GET", "POST"])
+def edit_plan_quantities(request, pk):
+    production = get_object_or_404(user_plans(request.user), pk=pk, archived=False)
+    form = PlanQuantitiesForm(
+        request.POST if request.method == "POST" else None,
+        production=production,
+        intermediates=intermediate_items(
+            production.snapshot, {item.pk for item, _ in production.targets}
+        ),
+    )
+    if form.is_valid():
+        try:
+            _, detached = refresh_production_plan(request.user, pk, **form.changes())
+        except ProductionPlan.DoesNotExist as exc:
+            raise Http404 from exc
+        except PlanningError as exc:
+            form.add_error(None, str(exc))
+        else:
+            messages.success(request, "Plan quantities updated.")
+            if detached:
+                messages.warning(
+                    request, f"{detached} job link(s) were released after recalculating the plan."
+                )
+            return redirect("aa_industry_planner:plan", pk=pk)
+    return page(request, "edit_plan_quantities", plan=production, form=form)
 
 
 @planner_access

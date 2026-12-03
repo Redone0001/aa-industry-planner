@@ -124,6 +124,23 @@ def saved_blueprint_overrides(production):
     }
 
 
+def intermediate_items(snapshot, target_ids):
+    """List editable recipe products, including steps covered by purchases or stock."""
+    nodes = snapshot.get("nodes", {})
+    baseline = snapshot.get("before_purchases", {})
+    saved = snapshot.get("intermediate_quantities", {})
+    return {
+        int(tid): (nodes.get(tid) or baseline.get(tid) or {}).get("name", str(tid))
+        for tid in nodes.keys() | baseline.keys() | saved.keys()
+        if int(tid) not in target_ids
+        and (
+            nodes.get(tid, {}).get("recipe")
+            or baseline.get(tid, {}).get("activity")
+            or tid in saved
+        )
+    }
+
+
 def validate_blueprints(default_me, default_te, overrides):
     if default_me is None or default_te is None:
         raise PlanningError("Set the default blueprint ME and TE for this plan.")
@@ -161,7 +178,9 @@ def calculate_targets(
     buy_item_ids=(),
     inventory=None,
     save_full_estimate=False,
+    intermediate_quantities=None,
 ):
+    intermediate_quantities = intermediate_quantities or {}
     blueprint_overrides = {
         tid: _blueprint_values(values) for tid, values in (blueprint_overrides or {}).items()
     }
@@ -257,8 +276,9 @@ def calculate_targets(
     if use_inventory and inventory is None:
         inventory = planning_stock(user, locations.transfer_names)
     stock = inventory.by_location if use_inventory else {}
-    locations.prime_items(targets)
-    target_scopes = {tid: locations.item_scope(tid) for tid in targets}
+    output_ids = targets.keys() | intermediate_quantities.keys()
+    locations.prime_items(output_ids)
+    target_scopes = {tid: locations.item_scope(tid) for tid in output_ids}
     policy_buys = {p.item_type_id for p in policies.values() if p.buy}
     buy_item_ids = set(buy_item_ids)
 
@@ -271,6 +291,7 @@ def calculate_targets(
             prices=prices,
             stock_by_location=available,
             target_scopes=target_scopes,
+            intermediate_quantities=intermediate_quantities,
         )
 
     result = calculate_chain(policy_buys | buy_item_ids)
@@ -302,6 +323,14 @@ def calculate_targets(
             for t, n in result.nodes.items()
         },
     }
+    if intermediate_quantities:
+        snapshot["intermediate_quantities"] = json_safe(intermediate_quantities)
+        snapshot["intermediate_targets"] = [
+            {"type_id": tid, "quantity": row["quantity"]}
+            for tid in intermediate_quantities
+            for row in result.nodes[tid].inventory_requirements
+            if row["consumer_id"] is None
+        ]
     if save_full_estimate:
         try:
             full = calculate_chain(policy_buys | buy_item_ids, {}) if use_inventory else result
@@ -564,6 +593,9 @@ def refresh_plan(
     use_inventory=None,
     blueprint_overrides=None,
     purchase_change=None,
+    target_quantities=None,
+    intermediate_quantities=None,
+    quantity_revision=None,
 ):
     """Recalculate in place, retaining compatible links and all ESI job records."""
     production = ProductionPlan.objects.select_for_update().defer("refresh_backup").get(
@@ -586,8 +618,25 @@ def refresh_plan(
             buy_item_ids.add(item_id)
         else:
             buy_item_ids.remove(item_id)
+    if quantity_revision is not None and quantity_revision != production.calculated_at.isoformat():
+        raise PlanningError(
+            "This plan changed while you were editing. Reopen Edit quantities and try again."
+        )
+    additional_targets = list(production.additional_targets.all())
     targets = {production.item_type_id: production.quantity}
-    targets.update(production.additional_targets.values_list("item_type_id", "quantity"))
+    targets.update((target.item_type_id, target.quantity) for target in additional_targets)
+    if target_quantities and target_quantities.keys() - targets.keys():
+        raise PlanningError("Only existing final outputs can be edited.")
+    targets.update(target_quantities or {})
+    intermediates = {
+        int(tid): amount
+        for tid, amount in production.snapshot.get("intermediate_quantities", {}).items()
+    }
+    if intermediate_quantities:
+        if intermediate_quantities.keys() - intermediate_items(production.snapshot, targets).keys():
+            raise PlanningError("Only intermediate steps in this plan can be edited.")
+        intermediates.update(intermediate_quantities)
+        intermediates = {tid: amount for tid, amount in intermediates.items() if amount is not None}
     inventory = None
     if use_inventory:
         reconcile_jobs(user)
@@ -602,6 +651,7 @@ def refresh_plan(
         buy_item_ids=buy_item_ids,
         inventory=inventory,
         save_full_estimate=True,
+        intermediate_quantities=intermediates,
     )
     if inventory is not None:
         record_delivered_stock_credit(production, snapshot, inventory)
@@ -610,6 +660,7 @@ def refresh_plan(
     production.default_material_efficiency = default_me
     production.default_time_efficiency = default_te
     production.use_inventory = use_inventory
+    production.quantity = targets[production.item_type_id]
     production.snapshot = snapshot
     production.refreshed_at = timezone.now()
     production.save(
@@ -617,10 +668,18 @@ def refresh_plan(
             "default_material_efficiency",
             "default_time_efficiency",
             "use_inventory",
+            "quantity",
             "snapshot",
             "refreshed_at",
         ]
     )
+    changed_targets = []
+    for target in additional_targets:
+        quantity = targets[target.item_type_id]
+        if target.quantity != quantity:
+            target.quantity = quantity
+            changed_targets.append(target)
+    PlanTarget.objects.bulk_update(changed_targets, ["quantity"])
     save_blueprint_overrides(production, overrides)
     write_steps(production, result, snapshot)
     detached = reconcile_plan_links(production)

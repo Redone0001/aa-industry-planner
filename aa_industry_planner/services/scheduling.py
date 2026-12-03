@@ -26,11 +26,11 @@ def release_after(job, now):
 
 
 def saved_targets(snapshot):
-    if snapshot.get("targets"):
-        return snapshot["targets"]
-    if "product_id" in snapshot and "quantity" in snapshot:
-        return [{"type_id": snapshot["product_id"], "quantity": snapshot["quantity"]}]
-    return []
+    """Return direct demand for final outputs and any excess intermediates."""
+    targets = snapshot.get("targets", [])
+    if not targets and "product_id" in snapshot and "quantity" in snapshot:
+        targets = [{"type_id": snapshot["product_id"], "quantity": snapshot["quantity"]}]
+    return [*targets, *snapshot.get("intermediate_targets", [])]
 
 
 def target_inventory(node):

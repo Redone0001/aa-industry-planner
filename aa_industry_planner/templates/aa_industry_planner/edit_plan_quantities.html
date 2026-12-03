@@ -1,0 +1,30 @@
+{% extends 'aa_industry_planner/base.html' %}
+{% block industry_content %}
+<section class="aip-panel card">
+  <h2 class="h5">Edit quantities</h2>
+  <p>{{ plan.name|default:plan.item_type.name }} · Plan #{{ plan.pk }}</p>
+  <form method="post">
+    {% csrf_token %}
+    {{ form.revision }}{{ form.revision.errors }}{{ form.non_field_errors }}
+    <h3 class="h6">Final outputs</h3>
+    <div class="row">
+      {% for field in form.target_fields.values %}
+        {% include 'aa_industry_planner/form_field.html' with field=field field_class='col-sm-6 col-lg-4' %}
+      {% endfor %}
+    </div>
+    {% if form.intermediate_fields %}
+      <h3 class="h6">Intermediate steps</h3>
+      <p class="form-text">Set a minimum number of units to cover through stock, production or planned purchases. The planner still covers all units needed by downstream steps and rounds production to whole runs. Leave a field blank to use the calculated quantity.</p>
+      <div class="row">
+        {% for field in form.intermediate_fields.values %}
+          {% include 'aa_industry_planner/form_field.html' with field=field field_class='col-sm-6 col-lg-4' %}
+        {% endfor %}
+      </div>
+    {% endif %}
+    <div class="aip-actions">
+      <button class="btn btn-primary">Save and recalculate</button>
+      <a class="btn btn-secondary" href="{% url 'aa_industry_planner:plan' plan.pk %}">Cancel</a>
+    </div>
+  </form>
+</section>
+{% endblock %}

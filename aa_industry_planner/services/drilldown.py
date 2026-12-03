@@ -39,6 +39,9 @@ def plan_drilldown(user, production, steps):
             default_te=production.default_time_efficiency,
             blueprint_overrides=saved_blueprint_overrides(production),
             buy_item_ids=set(map(int, saved.get("purchase_choices", {}))),
+            intermediate_quantities={
+                int(tid): amount for tid, amount in saved.get("intermediate_quantities", {}).items()
+            },
         )
     if "error" in full:
         raise PlanningError(full["error"])
