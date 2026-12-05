@@ -161,6 +161,9 @@ class InventoryLocations:
     def scope(self, item_id, activity):
         service = self.service_for(item_id, activity)
         destination = service.facility.structure_id if service else None
+        return self.scope_at(activity, destination)
+
+    def scope_at(self, activity, destination):
         ids = ([destination] if destination else []) + self.storage[activity]
         return StockScope(tuple(dict.fromkeys(ids)), destination, activity)
 

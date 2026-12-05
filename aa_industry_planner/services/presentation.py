@@ -96,10 +96,14 @@ def remaining_piles(piles, quantity, used=0):
     return remaining
 
 
-def remaining_inventory(node, demand, stock_consumption, *, stock=None, stock_names=None):
+def remaining_inventory(
+    node, demand, stock_consumption, *, stock=None, stock_names=None, live_requirements=None
+):
     if not demand:
         return
-    requirements = node.get("inventory_requirements", [])
+    requirements = (
+        node.get("inventory_requirements", []) if live_requirements is None else live_requirements
+    )
     if not requirements:
         # Older plans saved one pooled stock allocation per item.
         demand = {None: sum(demand.values())}
@@ -167,7 +171,14 @@ def remaining_inventory(node, demand, stock_consumption, *, stock=None, stock_na
 
 
 def plan_materials(
-    snapshot, steps, calculated_at, *, buy_stock=None, stock_names=None, live_intermediates=False
+    snapshot,
+    steps,
+    calculated_at,
+    *,
+    buy_stock=None,
+    stock_names=None,
+    live_intermediates=False,
+    live_locations=None,
 ):
     """Project the saved plan onto the work that still needs to start."""
     consumed = stock_consumption_since(steps, calculated_at)
@@ -182,7 +193,8 @@ def plan_materials(
     for consumer, materials in consumed.items():
         for item, amount in materials.items():
             stock_consumption[item][consumer] = amount
-    for target in saved_targets(snapshot):
+    targets = saved_targets(snapshot)
+    for target in targets:
         demand[target["type_id"]][None] = target["quantity"]
     materials = {
         tid: {str(item): amount for item, amount in row.remaining_inputs().items() if amount}
@@ -192,6 +204,16 @@ def plan_materials(
         for item, amount in inputs.items():
             demand[int(item)][consumer] = amount
 
+    scopes = {}
+    if live_locations is not None:
+        live_locations.prime_items(target["type_id"] for target in targets)
+        scopes = {
+            tid: live_locations.scope_at(
+                row.step.activity, (row.step.details.get("context") or {}).get("structure_id")
+            )
+            for tid, row in work.items()
+        }
+
     remaining = {}
     for key, node in snapshot.get("nodes", {}).items():
         tid = int(key)
@@ -200,9 +222,26 @@ def plan_materials(
             if buy_stock is not None and (live_intermediates or not node["runs"])
             else None
         )
+        live_requirements = (
+            [
+                stock_requirement(
+                    amount,
+                    live_locations.item_scope(tid) if consumer is None else scopes[consumer],
+                    consumer,
+                )
+                for consumer, amount in demand[tid].items()
+            ]
+            if stock is not None and live_locations is not None
+            else None
+        )
         rows = list(
             remaining_inventory(
-                node, demand[tid], stock_consumption[tid], stock=stock, stock_names=stock_names
+                node,
+                demand[tid],
+                stock_consumption[tid],
+                stock=stock,
+                stock_names=stock_names,
+                live_requirements=live_requirements,
             )
         )
         for consumer, row in rows:

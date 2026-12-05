@@ -1,7 +1,7 @@
 from unittest.mock import Mock, patch
 
 import pytest
-from django.contrib.auth.models import Group
+from django.contrib.auth.models import Group, Permission
 from django.urls import reverse
 from esi.models import Scope
 from eve_sde.models import BlueprintActivity, NPCStation
@@ -223,6 +223,68 @@ def test_step_reports_total_live_stock_and_buy_list_counts_production_and_storag
     assert step.state == "ready" and step.needs_haul
     assert (row["in_stock"], row["at_production"], row["missing"]) == (26, 16, 0)
     assert client.get(buy_url).json()["multibuy"] == ""
+
+
+def test_buy_list_deducts_synced_corp_hangar_stock_when_plan_ignores_inventory(
+    user, source, sites, types, client
+):
+    factory, _, _, _ = sites
+    user.user_permissions.add(Permission.objects.get(codename="use_corporation_data"))
+    source.kind, source.owner_id = "corporation", 98000001
+    source.save(update_fields=["kind", "owner_id"])
+    types[5].name = "Biocells"
+    types[5].save(update_fields=["name"])
+    add_recipe(types, 1, {5: 264})
+    plan = create_plan(user, 1, 1, default_me=0, use_inventory=False)
+    client.force_login(user)
+    detail_url = reverse("aa_industry_planner:plan", args=[plan.pk])
+    buy_url = reverse("aa_industry_planner:plan_buy_list", args=[plan.pk])
+    initial = client.get(buy_url)
+    assert initial.json()["multibuy"] == "Biocells 264"
+
+    asset(source, 70000001, 27, 1, factory.structure_id, location_flag="OfficeFolder")
+    asset(source, 70000002, 5, 21430, 70000001, location_flag="CorpSAG5")
+    detail = client.get(detail_url)
+    (row,) = detail.context["buy_inputs"]
+    assert (row["required"], row["from_stock"], row["missing"]) == (264, 264, 0)
+    assert b"From stock" in detail.content
+    assert detail.context["multibuy"] == ""
+    current = client.get(buy_url, HTTP_IF_NONE_MATCH=initial["ETag"])
+    assert current.json()["multibuy"] == ""
+    assert 'data-buy-line="Biocells 264"' not in current.json()["html"]
+    plan.refresh_from_db()
+    assert not plan.use_inventory and plan.refreshed_at is None
+    assert plan.snapshot["nodes"]["5"]["from_stock"] == 0
+
+    source.include_in_planning = False
+    source.save(update_fields=["include_in_planning"])
+    assert client.get(buy_url).json()["multibuy"] == "Biocells 264"
+
+
+def test_buy_list_uses_current_activity_storage_without_recalculating_plan(
+    user, source, sites, types, client
+):
+    _, _, storage, _ = sites
+    add_recipe(types, 1, {5: 10})
+    plan = create_plan(user, 1, 1, default_me=0)
+    client.force_login(user)
+    detail_url = reverse("aa_industry_planner:plan", args=[plan.pk])
+    buy_url = reverse("aa_industry_planner:plan_buy_list", args=[plan.pk])
+    asset(source, 42, 5, 7, storage.structure_id)
+    assignment = ActivityStorageLocation.objects.create(
+        user=user, activity="reaction", facility=storage
+    )
+    assert client.get(buy_url).json()["multibuy"] == "Raw input 10"
+
+    assignment.activity = "manufacturing"
+    assignment.save(update_fields=["activity"])
+    assert client.get(detail_url).context["multibuy"] == "Raw input 3"
+    assert client.get(buy_url).json()["multibuy"] == "Raw input 3"
+
+    assignment.delete()
+    assert client.get(buy_url).json()["multibuy"] == "Raw input 10"
+    plan.refresh_from_db()
+    assert plan.refreshed_at is None and plan.snapshot["nodes"]["5"]["from_stock"] == 0
 
 
 def test_intermediate_stock_at_its_production_site_is_not_available_to_a_different_consumer(
@@ -590,8 +652,6 @@ def test_inventory_location_queries_are_batched_instead_of_per_item(user, source
 def test_corporate_hangar_divisions_and_nested_containers_resolve_via_office(
     user, source, sites, physical_id
 ):
-    from django.contrib.auth.models import Permission
-
     user.user_permissions.add(Permission.objects.get(codename="use_corporation_data"))
     source.kind, source.owner_id = "corporation", 98000001
     source.save()

@@ -292,24 +292,26 @@ def plan_drilldown_view(request, pk):
     return page(request, "plan_drilldown", plan=production, drilldown=drilldown)
 
 
-def _plan_material_view(production, steps, transfer_names, stock=None):
+def _plan_material_view(production, steps, locations, stock=None):
     snapshot = production.snapshot
+    transfer_names = locations.transfer_names if snapshot.get("stock_elsewhere_scoped") else {}
     nodes = {
         tid: visible_stock_details(node, transfer_names)
         for tid, node in snapshot.get("nodes", {}).items()
     }
     display_snapshot = dict(snapshot, nodes=nodes)
-    buy_stock = (
-        stock
-        if transfer_names and "inventory_locations" in snapshot and not production.archived
-        else None
-    )
+    buy_stock = None
+    if transfer_names and "inventory_locations" in snapshot and not production.archived:
+        buy_stock = (
+            stock if stock is not None else planning_stock(locations.user, transfer_names).by_location
+        )
     remaining, _ = plan_materials(
         display_snapshot,
         steps,
         production.calculated_at,
         buy_stock=buy_stock,
         stock_names=transfer_names,
+        live_locations=locations if buy_stock is not None else None,
     )
     return display_snapshot, remaining
 
@@ -324,18 +326,8 @@ def plan_buy_list(request, pk):
     )
     snapshot = production.snapshot
     steps = list(current_plan_steps().filter(plan=production))
-    transfer_names = (
-        InventoryLocations(request.user).transfer_names
-        if snapshot.get("stock_elsewhere_scoped") and snapshot.get("inventory_used")
-        else {}
-    )
-    stock = planning_stock(request.user, transfer_names).by_location if transfer_names else None
-    _, remaining = _plan_material_view(
-        production,
-        steps,
-        transfer_names,
-        stock,
-    )
+    locations = InventoryLocations(request.user)
+    _, remaining = _plan_material_view(production, steps, locations)
     checked = set(production.checklist.filter(checked=True).values_list("item_type_id", flat=True))
     preferences = UserPreferences.objects.filter(user=request.user).first() or UserPreferences()
     data = _buy_list_context(
@@ -399,7 +391,6 @@ def _plan_page(request, production, settings_form=None, blueprints_formset=None)
     target_demand = target_production(snapshot)
     locations = InventoryLocations(request.user)
     scoped = snapshot.get("stock_elsewhere_scoped")
-    transfer_names = locations.transfer_names if scoped and snapshot.get("inventory_used") else {}
     legacy_transfers = not scoped and any(
         node.get("stock_elsewhere") for node in snapshot.get("nodes", {}).values()
     )
@@ -455,7 +446,6 @@ def _plan_page(request, production, settings_form=None, blueprints_formset=None)
         | blueprint_locations
         | {loc for _, loc in formula_keys}
         | blueprint_sites.keys()
-        | transfer_names.keys()
     )
     job_sources = authorized_sources(request.user)
     sources = job_sources.filter(include_in_planning=True)
@@ -537,7 +527,7 @@ def _plan_page(request, production, settings_form=None, blueprints_formset=None)
     )
 
     display_snapshot, remaining = _plan_material_view(
-        production, steps, transfer_names, inventory.by_location
+        production, steps, locations, inventory.by_location
     )
     job_inputs = job_inputs_for_plan(steps, asset_dates, locations.names, target_demand)
     reservations = annotate_steps(

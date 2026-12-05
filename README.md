@@ -27,13 +27,13 @@ The interface inherits the selected Alliance Auth theme (including Flatly, Darkl
 Requires Python 3.11+, Alliance Auth 5.6.x and its existing database, Redis, Celery worker and Beat infrastructure. Install from the public GitHub repository in the AA virtual environment:
 
 ```sh
-python -m pip install "aa-industry-planner @ git+https://github.com/Redone0001/aa-industry-planner.git@v0.10.20"
+python -m pip install "aa-industry-planner @ git+https://github.com/Redone0001/aa-industry-planner.git@v0.10.21"
 ```
 
 To include Discord Multiverse:
 
 ```sh
-python -m pip install "aa-industry-planner[discord] @ git+https://github.com/Redone0001/aa-industry-planner.git@v0.10.20"
+python -m pip install "aa-industry-planner[discord] @ git+https://github.com/Redone0001/aa-industry-planner.git@v0.10.21"
 ```
 
 The public HTTPS installation does not require GitHub authentication.
@@ -42,7 +42,7 @@ To upgrade an existing planner installation, activate the AA virtual environment
 
 ```sh
 python -m pip install --upgrade --no-deps \
-  "aa-industry-planner @ git+https://github.com/Redone0001/aa-industry-planner.git@v0.10.20"
+  "aa-industry-planner @ git+https://github.com/Redone0001/aa-industry-planner.git@v0.10.21"
 python manage.py migrate aa_industry_planner
 python manage.py collectstatic --noinput
 ```
@@ -53,7 +53,7 @@ Existing apps may require SDE 0.2.x. The planner supports that version and does 
 
 ```sh
 python -m pip install --upgrade \
-  "aa-industry-planner @ git+https://github.com/Redone0001/aa-industry-planner.git@v0.10.20" \
+  "aa-industry-planner @ git+https://github.com/Redone0001/aa-industry-planner.git@v0.10.21" \
   "django-eveonline-sde==0.2.0" \
   "django-esi==10.1.0" \
   "django-modeltranslation==0.19.17"
@@ -208,7 +208,7 @@ The **Production sequence** filter buttons show **All steps**, **To complete** (
 
 **Reviewed** checkboxes are private, persistent reminders for every item, available in the tree, graph inspector, production steps and buy list. Matching entries stay synchronized. Checks survive plan refreshes, visually cross out the item name and do not change stock, quantities, readiness or job completion. Archived plans display the saved reminders without editing them.
 
-The **Buy / import list** opens on **Missing in inventory**. Choose **All** to also see inputs covered by stock. The table shows remaining requirements and shortages after accounting for linked jobs that have already started or finished. Shared materials remain listed in the quantities needed by unstarted batches. For plans using inventory, opening the plan rechecks imported and declared stock for these purchases and shares the available quantities across branches. When an asset snapshot predates a linked installation, the buy list, step readiness and Production queue use the same estimate of materials consumed by linked jobs. Refresh the plan to recalculate which production steps are needed after an inventory change. **Copy buy all** copies each net shortage as `Item name quantity`, one line per item with ungrouped integer quantities, for EVE Multibuy. **Copy unchecked** excludes reviewed items. **Copy Minerals**, **Copy PI**, and **Copy Moon goo** copy the matching SDE groups. Moon goo covers raw moon materials. The expandable text area provides a manual-copy fallback.
+The **Buy / import list** opens on **Missing in inventory**. Choose **All** to also see inputs covered by stock. The table shows remaining requirements, amounts covered by stock, and shortages after accounting for linked jobs that have already started or finished. Active plans recheck synced and declared stock at each saved production site and its currently configured activity storage, even if the plan calculation ignores inventory. Shared quantities are allocated across branches. When an asset snapshot predates a linked installation, the buy list, step readiness and Production queue use the same estimate of materials consumed by linked jobs. Refresh the plan to recalculate which production steps are needed after an inventory change. **Copy buy all** copies each net shortage as `Item name quantity`, one line per item with ungrouped integer quantities, for EVE Multibuy. **Copy unchecked** excludes reviewed items. **Copy Minerals**, **Copy PI**, and **Copy Moon goo** copy the matching SDE groups. Moon goo covers raw moon materials. The expandable text area provides a manual-copy fallback.
 
 On an active plan, the buy list checks synced inventory and jobs every 30 seconds while the page is visible and when you return to it. The copy buttons check for the latest quantities on every click. A failed check displays an error and leaves the clipboard untouched. These checks read the data already synced to Alliance Auth.
 
