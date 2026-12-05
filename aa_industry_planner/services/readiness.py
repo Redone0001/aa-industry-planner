@@ -34,6 +34,14 @@ class JobInputs:
     running: dict[int, Counter] = field(default_factory=lambda: defaultdict(Counter))
 
 
+@dataclass
+class InputReservation:
+    stock: dict[int, Counter] = field(default_factory=lambda: defaultdict(Counter))
+    job_output: Counter = field(default_factory=Counter)
+    needs_haul: bool = False
+    needs_delivery: bool = False
+
+
 def job_inputs_for_plan(steps, asset_dates, location_ids, target_demand):
     inputs = JobInputs()
     for step in steps:
@@ -78,8 +86,7 @@ def reserve_inputs(materials, destination, locations, stock, job_inputs, *, incl
     ):
         return None
 
-    from_stock = Counter()
-    needs_haul = needs_delivery = False
+    reservation = InputReservation()
     for tid, amount in materials.items():
         for loc, supply in pools:
             piles = supply.get(tid, {})
@@ -89,19 +96,23 @@ def reserve_inputs(materials, destination, locations, stock, job_inputs, *, incl
             piles[loc] -= used
             amount -= used
             if supply is stock:
-                from_stock[tid] += used
-            needs_delivery |= supply is job_inputs.awaiting_delivery
-            needs_haul |= loc != destination
+                reservation.stock[tid][loc] += used
+            else:
+                reservation.job_output[tid] += used
+            reservation.needs_delivery |= supply is job_inputs.awaiting_delivery
+            reservation.needs_haul |= loc != destination
             if not amount:
                 break
-    return from_stock, needs_haul, needs_delivery
+    return reservation
 
 
 def annotate_steps(
     steps, stock, checked=(), available_services=None, *, job_inputs=None, materials_by_step=None
 ):
+    """Set readiness and return its reservations, removing used quantities from job inputs."""
     available = {int(t): dict(piles) for t, piles in stock.items()}
     job_inputs = job_inputs or JobInputs()
+    reservations = {}
     shortages = []
     for step in steps:
         context = step.details.get("context") or {}
@@ -130,17 +141,21 @@ def annotate_steps(
                 shortages.append((step, materials, destination, locations))
                 continue
             step.state, step.state_label = "ready", "Ready to craft"
-            _, step.needs_haul, needs_delivery = reservation
-            if needs_delivery:
+            reservations[step.item_type_id] = reservation
+            step.needs_haul = reservation.needs_haul
+            if reservation.needs_delivery:
                 step.state_label += " · deliver inputs"
 
     # Reserve materials for steps that can start first, then share running output once.
     if job_inputs.running:
         for step, materials, destination, locations in shortages:
-            if reserve_inputs(
+            reservation = reserve_inputs(
                 materials, destination, locations, available, job_inputs, include_running=True
-            ) is not None:
+            )
+            if reservation is not None:
+                reservations[step.item_type_id] = reservation
                 step.state, step.state_label = "waiting", "Waiting for jobs"
+    return reservations
 
 
 def multibuy_line(row):

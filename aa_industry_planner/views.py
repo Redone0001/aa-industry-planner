@@ -19,7 +19,7 @@ from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods, require_POST
-from eve_sde.models import ItemType
+from eve_sde.models import ItemType, NPCStation
 
 from . import __version__
 from .engine import PlanningError
@@ -106,6 +106,7 @@ from .services.presentation import (
     plan_progress,
     plan_views,
     retained_step_status,
+    step_inventory,
     visible_stock_details,
 )
 from .services.production_queue import production_queue as build_production_queue
@@ -303,14 +304,14 @@ def _plan_material_view(production, steps, transfer_names, stock=None):
         if transfer_names and "inventory_locations" in snapshot and not production.archived
         else None
     )
-    remaining, step_inputs = plan_materials(
+    remaining, _ = plan_materials(
         display_snapshot,
         steps,
         production.calculated_at,
         buy_stock=buy_stock,
         stock_names=transfer_names,
     )
-    return display_snapshot, remaining, step_inputs
+    return display_snapshot, remaining
 
 
 @planner_access
@@ -329,7 +330,7 @@ def plan_buy_list(request, pk):
         else {}
     )
     stock = planning_stock(request.user, transfer_names).by_location if transfer_names else None
-    _, remaining, _ = _plan_material_view(
+    _, remaining = _plan_material_view(
         production,
         steps,
         transfer_names,
@@ -448,8 +449,9 @@ def _plan_page(request, production, settings_form=None, blueprints_formset=None)
     formula_keys = {key for key, facility in reaction_sites.items() if facility}
     blueprint_types = {row.blueprint_type_id for row in blueprints_formset if row.blueprint_type_id}
     blueprint_sites = locations.transfer_names if blueprint_types else {}
+    stock_locations = locations.stock_report_names
     asset_locations = (
-        set(locations.names)
+        stock_locations.keys()
         | blueprint_locations
         | {loc for _, loc in formula_keys}
         | blueprint_sites.keys()
@@ -457,9 +459,12 @@ def _plan_page(request, production, settings_form=None, blueprints_formset=None)
     )
     job_sources = authorized_sources(request.user)
     sources = job_sources.filter(include_in_planning=True)
-    assets = list(assets_at_locations(sources, asset_locations))
+    assets = list(assets_at_locations(sources, asset_locations, include_stations=True))
+    station_ids = {location for _, location in assets if is_station_id(location)}
+    stations = NPCStation.objects.filter(pk__in=station_ids).values_list("pk", "name")
+    stock_locations = dict(stations) | stock_locations
     inventory = planning_stock(
-        request.user, locations.names | transfer_names, job_sources=job_sources, assets=assets
+        request.user, stock_locations, job_sources=job_sources, assets=assets
     )
     found = defaultdict(set)
     for asset, location in assets:
@@ -531,10 +536,11 @@ def _plan_page(request, production, settings_form=None, blueprints_formset=None)
         reaction_formulas=reaction_formulas,
     )
 
-    display_snapshot, remaining, step_inputs = _plan_material_view(
+    display_snapshot, remaining = _plan_material_view(
         production, steps, transfer_names, inventory.by_location
     )
-    annotate_steps(
+    job_inputs = job_inputs_for_plan(steps, asset_dates, locations.names, target_demand)
+    reservations = annotate_steps(
         steps,
         {
             tid: {loc: amount for loc, amount in piles.items() if loc in locations.names}
@@ -542,12 +548,21 @@ def _plan_page(request, production, settings_form=None, blueprints_formset=None)
         },
         checked,
         available_services=services,
-        job_inputs=job_inputs_for_plan(steps, asset_dates, locations.names, target_demand),
+        job_inputs=job_inputs,
         materials_by_step={
             int(tid): {int(item): amount for item, amount in row["materials"].items()}
             for tid, row in remaining.items()
             if row["pending_runs"]
         },
+    )
+    step_inputs = step_inventory(
+        steps,
+        remaining,
+        inventory.by_location,
+        stock_locations,
+        locations.names,
+        reservations,
+        job_inputs,
     )
     tree, dependency_graph = plan_views(
         display_snapshot,

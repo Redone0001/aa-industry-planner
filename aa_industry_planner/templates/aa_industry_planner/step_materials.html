@@ -1,9 +1,30 @@
 {% load industry %}
-{% if step.remaining_materials %}
-<div class="table-responsive"><table class="table table-hover align-middle mb-0">
-<thead><tr><th>Input</th><th class="number">Still required</th>{% if step.input_inventory %}<th class="number">From allowed stock</th><th class="number">Make / buy</th><th>Stock location</th>{% endif %}</tr></thead>
-<tbody>{% if step.input_inventory %}{% for input in step.input_inventory %}<tr><td>{{ input.name }}</td><td class="number">{{ input.required|quantity }}</td><td class="number">{{ input.from_stock|quantity }}</td><td class="number">{{ input.missing|quantity }}</td><td>{% for allocation in input.allocations %}<small>{{ allocation.quantity|quantity }} at {{ allocation.name }}{% if allocation.transfer %} · haul to {{ step.details.context.facility }}{% endif %}</small>{% endfor %}{% for pile in input.stock_elsewhere %}<small><span class="aip-state-badge" data-state="elsewhere">Wrong location</span> {{ pile.quantity|quantity }} at {{ pile.name }}</small>{% endfor %}{% if not input.allocations and not input.stock_elsewhere %}—{% endif %}</td></tr>{% endfor %}{% else %}{% for type_id, quantity in step.remaining_materials.items %}<tr><td>{{ type_id|type_name }}</td><td class="number">{{ quantity|quantity }}</td></tr>{% endfor %}{% endif %}</tbody>
-</table></div>
+{% if step.input_inventory %}
+  <div class="table-responsive">
+    <table class="table table-hover align-middle mb-0">
+      <thead><tr>
+        <th scope="col">Item</th>
+        <th scope="col" class="number">Amount required</th>
+        <th scope="col" class="number">In stock</th>
+        <th scope="col" class="number">Missing to buy / make</th>
+        <th scope="col">Stock outside production</th>
+      </tr></thead>
+      <tbody>
+        {% for input in step.input_inventory %}<tr>
+          <th scope="row">{% if input.name %}{{ input.name }}{% else %}{{ input.type_id|type_name }}{% endif %}</th>
+          <td class="number">{{ input.required|quantity }}</td>
+          <td class="number">
+            {{ input.in_stock|quantity }}
+            {% if input.at_production %}<small>{{ input.at_production|quantity }} at production</small>{% endif %}
+            {% if input.job_output %}<small>{{ input.job_output|quantity }} from linked jobs</small>{% endif %}
+          </td>
+          <td class="number">{{ input.missing|quantity }}</td>
+          <td>{% for pile in input.stock_elsewhere %}<small>{{ pile.quantity|quantity }} at {{ pile.name }}</small>{% empty %}—{% endfor %}</td>
+        </tr>{% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <p class="form-text mb-0">In stock shows synced holdings across tracked locations. Missing accounts for stock and linked job output shared across steps.</p>
 {% else %}
-<p class="mb-0">No materials still required for this step.</p>
+  <p class="mb-0">No materials still required for this step.</p>
 {% endif %}

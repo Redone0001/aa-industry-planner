@@ -4,7 +4,12 @@ from collections import Counter, defaultdict, deque
 
 from django.utils.dateparse import parse_datetime
 
-from aa_industry_planner.engine import allocate_location_stock, locate_stock_elsewhere
+from aa_industry_planner.engine import (
+    StockScope,
+    allocate_location_stock,
+    locate_stock_elsewhere,
+    stock_requirement,
+)
 
 from .costs import installation_fee_recipients
 from .scheduling import (
@@ -103,6 +108,7 @@ def remaining_inventory(node, demand, stock_consumption, *, stock=None, stock_na
         stock = None
     if stock is not None:
         # Reallocate what is on hand across all unstarted consumers of this material.
+        stock = {loc: amount for loc, amount in stock.items() if loc in stock_names}
         requirements = [
             dict(
                 row,
@@ -219,6 +225,73 @@ def plan_materials(
             ),
         )
     return remaining, step_inputs
+
+
+def step_inventory(
+    steps, remaining, stock, location_names, allowed_locations, reservations, job_inputs
+):
+    """Show total holdings and allocate coverage once across the remaining steps."""
+    inputs = defaultdict(list)
+    uncovered = defaultdict(list)
+    for step in steps:
+        tid = step.item_type_id
+        context = step.details.get("context") or {}
+        destination = context.get("structure_id")
+        eligible = allowed_locations.keys() & set(context.get("stock_location_ids", ()))
+        scope = StockScope(tuple(eligible), destination)
+        reservation = reservations.get(tid)
+        for material, amount in remaining.get(str(tid), {}).get("materials", {}).items():
+            item_id = int(material)
+            piles = stock.get(item_id, {})
+            row = dict(
+                type_id=item_id,
+                name=remaining.get(material, {}).get("name"),
+                required=amount,
+                in_stock=sum(piles.values()),
+                at_production=piles.get(destination, 0),
+                job_output=reservation.job_output.get(item_id, 0) if reservation else 0,
+                missing=0,
+                stock_elsewhere=[
+                    dict(name=location_names[loc], quantity=quantity)
+                    for loc, quantity in sorted(
+                        piles.items(),
+                        key=lambda pile: (location_names[pile[0]].casefold(), pile[0]),
+                    )
+                    if loc != destination and quantity > 0
+                ],
+            )
+            inputs[tid].append(row)
+            if reservation is None:
+                uncovered[item_id].append((row, stock_requirement(amount, scope)))
+
+    committed = defaultdict(Counter)
+    for reservation in reservations.values():
+        for item_id, piles in reservation.stock.items():
+            committed[item_id].update(piles)
+    for item_id, pairs in uncovered.items():
+        requirements = [requirement for _, requirement in pairs]
+        available = Counter(stock.get(item_id, {})) - committed[item_id]
+        allocate_location_stock(requirements, available)
+        job_supply = Counter(job_inputs.delivered.get(item_id, {}))
+        job_supply.update(job_inputs.awaiting_delivery.get(item_id, {}))
+        job_supply.update(job_inputs.running.get(item_id, {}))
+        job_requirements = [
+            dict(req, quantity=req["quantity"] - req["from_stock"], from_stock=0, allocations={})
+            for req in requirements
+        ]
+        allocate_location_stock(job_requirements, job_supply)
+        for (row, req), job_req in zip(pairs, job_requirements, strict=True):
+            row["job_output"] = job_req["from_stock"]
+            req["quantity"] -= row["job_output"]
+        # Match transfers against the demand still uncovered by local inputs or jobs.
+        locate_stock_elsewhere(requirements, available)
+        for row, requirement in pairs:
+            row["missing"] = (
+                requirement["quantity"]
+                - requirement["from_stock"]
+                - sum(requirement["elsewhere"].values())
+            )
+    return inputs
 
 
 def plan_buy_inputs(remaining, checked, choices):

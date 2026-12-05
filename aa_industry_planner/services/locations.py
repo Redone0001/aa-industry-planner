@@ -134,6 +134,16 @@ class InventoryLocations:
         ).values_list("facility__structure_id", "facility__name")
         return self.names | dict(facilities)
 
+    @cached_property
+    def stock_report_names(self):
+        visible = Facility.visible_to(self.user)
+        saved = SavedStorageLocation.available_to(self.user, visible)
+        return (
+            dict(saved.values_list("location_id", "name"))
+            | dict(visible.values_list("structure_id", "name"))
+            | self.names
+        )
+
     def service_for(self, item_id, activity):
         if item_id not in self.groups:
             self.groups[item_id] = ItemType.objects.values_list(

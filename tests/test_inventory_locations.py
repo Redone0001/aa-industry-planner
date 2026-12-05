@@ -28,6 +28,8 @@ from aa_industry_planner.providers import STRUCTURE_NAME_SCOPE
 from aa_industry_planner.services.inventory import inventory_by_location, inventory_totals
 from aa_industry_planner.services.planning import calculate, create_plan, refresh_plan
 
+from .conftest import add_recipe
+
 
 def test_shared_storage_capacity_is_reassigned_to_avoid_false_shortages():
     requirements = [
@@ -176,6 +178,51 @@ def test_inventory_and_plan_show_stock_elsewhere_with_location_and_quantity(
     response = client.get(reverse("aa_industry_planner:plan", args=[production.pk]))
     assert not response.context["inputs"][0]["stock_elsewhere"]
     assert b"Refresh this plan to update wrong-location stock" in response.content
+
+
+def test_step_reports_total_live_stock_and_buy_list_counts_production_and_storage(
+    user, types, source, sites, client
+):
+    production_site, other_site, storage, other_facility = sites
+    ActivityStorageLocation.objects.create(user=user, activity="manufacturing", facility=storage)
+    station = NPCStation.objects.create(
+        pk=60003760, name="Supply station", solar_system=production_site.solar_system
+    )
+    add_recipe(types, 1, {5: 20})
+    production = create_plan(user, 1, 1, default_me=0)
+    local = asset(source, 10, 5, 6, production_site.structure_id)
+    asset(source, 11, 5, 4, storage.structure_id)
+    asset(source, 12, 5, 3, other_site.structure_id)
+    asset(source, 13, 5, 2, other_facility.structure_id)
+    asset(source, 14, 100, 1, station.pk, location_flag="Hangar")
+    asset(source, 15, 5, 1, 14, location_flag="Unlocked")
+    asset(source, 16, 5, 100, production_site.structure_id, location_flag="AssetSafety")
+
+    client.force_login(user)
+    plan_url = reverse("aa_industry_planner:plan", args=[production.pk])
+    buy_url = reverse("aa_industry_planner:plan_buy_list", args=[production.pk])
+    page = client.get(plan_url)
+    (step,) = page.context["steps"]
+    (row,) = step.input_inventory
+    assert step.state == "blocked"
+    assert (row["required"], row["in_stock"], row["at_production"], row["missing"]) == (20, 16, 6, 4)
+    assert {p["name"]: p["quantity"] for p in row["stock_elsewhere"]} == {
+        storage.name: 4,
+        other_site.name: 3,
+        other_facility.name: 2,
+        station.name: 1,
+    }
+    assert b"Stock outside production" in page.content
+    assert page.context["multibuy"] == "Raw input 10"
+    assert client.get(buy_url).json()["multibuy"] == "Raw input 10"
+
+    local.quantity = 16
+    local.save(update_fields=["quantity"])
+    (step,) = client.get(plan_url).context["steps"]
+    (row,) = step.input_inventory
+    assert step.state == "ready" and step.needs_haul
+    assert (row["in_stock"], row["at_production"], row["missing"]) == (26, 16, 0)
+    assert client.get(buy_url).json()["multibuy"] == ""
 
 
 def test_intermediate_stock_at_its_production_site_is_not_available_to_a_different_consumer(
@@ -499,7 +546,7 @@ def test_pending_jobs_at_other_structures_do_not_cover_inventory_targets(
     assert watch.task.quantity == 3
 
 
-def test_saved_plan_renders_input_stock_locations_and_storage_hauling(
+def test_saved_plan_renders_storage_stock_outside_the_production_site(
     user, recipes, source, sites, client
 ):
     _, _, c, _ = sites
@@ -508,11 +555,8 @@ def test_saved_plan_renders_input_stock_locations_and_storage_hauling(
     production = create_plan(user, 1, 1)
     client.force_login(user)
     content = client.get(reverse("aa_industry_planner:plan", args=[production.pk])).content
-    assert (
-        b"From allowed stock" in content
-        and b"Storage only" in content
-        and b"haul to Reaction plant" in content
-    )
+    assert b"Stock outside production" in content
+    assert b"10 at Storage only" in content
     assert b"used pooled inventory" not in content
 
 

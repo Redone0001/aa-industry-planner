@@ -268,6 +268,9 @@ def test_downstream_readiness_uses_finished_output_and_inventory(
     job.save(update_fields=["status"])
     ready = client.get(plan_url)
     assert ready.context["tree"]["item"]["state_label"] == "Ready to craft · deliver inputs"
+    root = next(step for step in ready.context["steps"] if step.item_type_id == 1)
+    component = next(row for row in root.input_inventory if row["type_id"] == 2)
+    assert (component["in_stock"], component["job_output"], component["missing"]) == (1, 2, 0)
     graph = {node["id"]: node for node in ready.context["dependency_graph"]["nodes"]}
     assert graph[1]["state"] == "ready"
     queue = client.get(queue_url)
@@ -339,9 +342,21 @@ def test_readiness_updates_from_latest_stock_without_recalculating_plan(
         quantity=first.details["materials"]["4"],
         facility=assigned_facility,
     )
-    states = {s.item_type_id: s.state for s in client.get(url).context["steps"]}
+    steps = client.get(url).context["steps"]
+    states = {s.item_type_id: s.state for s in steps}
     assert states[first.item_type_id] == "ready"
     assert sorted(states.values()) == ["blocked", "blocked", "blocked", "ready"]
+    shared_inputs = {
+        s.item_type_id: row
+        for s in steps
+        for row in s.input_inventory
+        if row["type_id"] == 4
+    }
+    ready = shared_inputs.pop(first.item_type_id)
+    assert ready["at_production"] == ready["required"] == stock.quantity
+    assert ready["missing"] == 0 and not ready["stock_elsewhere"]
+    (blocked,) = shared_inputs.values()
+    assert blocked["in_stock"] == stock.quantity and blocked["missing"] == blocked["required"]
     source.include_in_planning = False
     source.save()
     assert all(s.state == "blocked" for s in client.get(url).context["steps"])

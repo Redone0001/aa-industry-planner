@@ -13,6 +13,8 @@ from aa_industry_planner.models import (
 )
 from aa_industry_planner.providers import missing_scopes
 
+from .locations import is_station_id
+
 
 def authorized_sources(user):
     """Recheck local AA ownership and permissions on reads, not only at connection time."""
@@ -54,9 +56,9 @@ def asset_snapshot_dates(sources):
     return dict(sources.values_list("pk", Coalesce("assets_modified_at", "last_assets_sync")))
 
 
-def assets_at_locations(sources, known_locations):
+def assets_at_locations(sources, known_locations, *, include_stations=False):
     """Resolve imported items through their containers and corporation offices."""
-    if not known_locations:
+    if not known_locations and not include_stations:
         return
     rows = list(
         Asset.objects.filter(source__in=sources).values(
@@ -86,7 +88,7 @@ def assets_at_locations(sources, known_locations):
             if key in safety:
                 current = None
                 break
-            if current in known_locations:
+            if current in known_locations or (include_stations and is_station_id(current)):
                 break
             if key in roots:
                 current = roots[key]

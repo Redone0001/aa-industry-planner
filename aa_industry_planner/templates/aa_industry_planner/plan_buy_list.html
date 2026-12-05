@@ -8,6 +8,7 @@
   <div class="aip-actions"><button class="btn aip-copy-buy btn-sm" type="button" data-copy-multibuy {% if not inputs %}disabled{% endif %}>Copy buy all</button><button class="btn btn-outline-warning btn-sm" type="button" data-copy-multibuy="unchecked" {% if not inputs %}disabled{% endif %}>Copy unchecked</button>
   {% for key, label, available in copy_categories %}<button class="btn btn-outline-secondary btn-sm" type="button" data-copy-multibuy="{{ key }}" {% if not available %}disabled{% endif %}>Copy {{ label }}</button>{% endfor %}</div>
   {% include 'aa_industry_planner/gas_multibuy.html' %}
+  {% if buy_inputs and plan.use_inventory %}<p class="form-text">This list deducts stock at each production site and its configured storage. Other eligible sites appear as transfer options.</p>{% endif %}
   {% if inputs and not plan.archived %}<p class="form-text">The list checks for synced updates while the plan is open. Refresh the plan to recalculate which production steps are needed.</p>{% endif %}
   <div class="table-responsive">
     <table class="table table-hover align-middle mb-0">
