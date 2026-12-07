@@ -689,7 +689,7 @@ def refresh_plan(
     evaluate_watches(user)
     queue_source_refresh(user)
     if purchase_change is None:
-        transaction.on_commit(lambda: refresh_market_prices(production))
+        transaction.on_commit(lambda: refresh_market_prices(production), robust=True)
     return production, detached
 
 
@@ -697,5 +697,6 @@ def queue_source_refresh(user):
     # Recheck authorized accounts after saving a build, including jobs already running.
     from aa_industry_planner.tasks import refresh_source
 
-    source_ids = list(authorized_sources(user).exclude(kind="manual").values_list("pk", flat=True))
-    transaction.on_commit(lambda: [refresh_source.delay(pk) for pk in source_ids])
+    source_ids = authorized_sources(user).exclude(kind="manual").values_list("pk", flat=True)
+    for pk in source_ids:
+        transaction.on_commit(lambda pk=pk: refresh_source.delay(pk), robust=True)

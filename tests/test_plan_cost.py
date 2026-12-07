@@ -1,7 +1,9 @@
 from decimal import Decimal
 from unittest.mock import patch
 
+import pytest
 from django.urls import reverse
+from kombu.exceptions import OperationalError
 from requests import Timeout
 
 from aa_industry_planner.models import (
@@ -24,6 +26,37 @@ from aa_industry_planner.services.planning import (
 )
 
 from .conftest import add_recipe
+
+
+@pytest.mark.django_db(transaction=True)
+def test_refresh_survives_an_unavailable_sync_queue(user, source, client, types, settings, caplog):
+    settings.JANICE_API_KEY = "test-janice-key"
+    add_recipe(types, 1, {5: 1})
+    plan = create_plan(user, 1, 1)
+    client.force_login(user)
+    client.raise_request_exception = False
+    refresh_url = reverse("aa_industry_planner:refresh_plan", args=[plan.pk])
+
+    with (
+        patch(
+            "aa_industry_planner.tasks.refresh_source.delay",
+            side_effect=OperationalError("test broker unavailable"),
+        ) as queue,
+        patch(
+            "aa_industry_planner.services.costs._janice_prices",
+            return_value={"buy": {"5": "100"}, "sell": {"5": "120"}},
+        ) as prices,
+    ):
+        response = client.post(refresh_url)
+
+    queue.assert_called_once_with(source.pk)
+    plan.refresh_from_db()
+    assert plan.refreshed_at is not None
+    assert response.status_code == 302
+    assert response.url == reverse("aa_industry_planner:plan", args=[plan.pk])
+    prices.assert_called_once()
+    assert plan.snapshot["market_prices"]["buy_prices"] == {"5": "100"}
+    assert "test broker unavailable" in caplog.text
 
 
 def test_pending_quotes_cannot_replace_a_newer_snapshot(user, types, settings):

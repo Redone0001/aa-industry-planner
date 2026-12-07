@@ -31,7 +31,7 @@ def emit(user, kind, event_key, title, message):
     if created and preferences.discord_dm:
         from aa_industry_planner.tasks import deliver_notification
 
-        transaction.on_commit(lambda: deliver_notification.delay(notification.pk))
+        transaction.on_commit(lambda: deliver_notification.delay(notification.pk), robust=True)
     return notification
 
 
