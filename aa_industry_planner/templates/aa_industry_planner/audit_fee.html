@@ -1,0 +1,1 @@
+{% if amount == None %}Unavailable{% else %}<span class="text-nowrap">{{ amount|floatformat:"-2g" }} ISK</span>{% if partial %} <span class="text-warning-emphasis">(known subtotal)</span>{% endif %}{% endif %}

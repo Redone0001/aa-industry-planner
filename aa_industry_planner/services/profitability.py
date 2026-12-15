@@ -90,6 +90,48 @@ def _decimal_results(value):
     return value
 
 
+def audit_production_fees(result):
+    """Allocate the installation fees in a calculated or saved report."""
+    items = {row["id"]: row for row in result["items"]}
+    remaining = {tid: row["quantity"] for tid, row in items.items()}
+    unit_fees = {}
+    for tid, row in items.items():
+        installation = row["installation"]
+        known = Fraction(installation or 0)
+        missing = row["made"] and installation is None
+        for line in row["inputs"]:
+            child, quantity = line["id"], line["quantity"]
+            remaining[child] -= quantity
+            # A selected price replaces the input's rolled-up production cost.
+            if not items[child]["price_mode"]:
+                unit_fee, incomplete = unit_fees[child]
+                known += unit_fee * quantity
+                missing |= incomplete
+        unit_fees[tid] = (known / row["quantity"], missing)
+
+    def fees_for(tid, quantity):
+        unit_fee, missing = unit_fees[tid]
+        return unit_fee * quantity, missing
+
+    def display(amount, missing):
+        return {"value": None if missing and not amount else amount, "missing": missing}
+
+    # Unconsumed units cover the final outputs and any extra intermediate stock.
+    plan_fees = [fees_for(tid, quantity) for tid, quantity in remaining.items() if quantity]
+    with localcontext(Context(prec=64)):
+        return {
+            "plan": _decimal_results(
+                display(
+                    sum(amount for amount, _ in plan_fees), any(missing for _, missing in plan_fees)
+                )
+            ),
+            "outputs": [
+                (row, _decimal_results(display(*fees_for(row["id"], row["quantity"]))))
+                for row in result["outputs"]
+            ],
+        }
+
+
 def calculate_audit(basis, adjustments):
     chain = basis["chain"]
     nodes = chain["nodes"]

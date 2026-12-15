@@ -5,7 +5,7 @@ from django.urls import reverse
 
 from aa_industry_planner.models import ProfitabilityAudit
 from aa_industry_planner.services.planning import create_plan_for_targets, refresh_plan
-from aa_industry_planner.services.profitability import calculate_audit
+from aa_industry_planner.services.profitability import audit_production_fees, calculate_audit
 
 from .conftest import add_recipe
 
@@ -46,6 +46,12 @@ def test_shared_batches_and_mixed_prices_are_allocated_to_each_output():
     assert a["cost"] == 50 and b["cost"] == 420
     assert audit["totals"]["cost"] == 470
     assert audit["totals"]["profit"] == 1530
+    fees = audit_production_fees(audit)
+    assert fees["plan"] == {"value": Decimal(78), "missing": False}
+    assert [estimate["value"].quantize(Decimal("0.01")) for _, estimate in fees["outputs"]] == [
+        Decimal("14.36"),
+        Decimal("63.64"),
+    ]
 
     adjusted = calculate_audit(
         basis,
@@ -65,6 +71,18 @@ def test_shared_batches_and_mixed_prices_are_allocated_to_each_output():
     assert adjusted["totals"]["revenue"] == 2600
     assert adjusted["totals"]["cost"] == 1010
     assert adjusted["totals"]["profit"] == 1590
+    fees = audit_production_fees(adjusted)
+    assert fees["plan"] == {"value": Decimal(30), "missing": False}
+    assert [estimate["value"] for _, estimate in fees["outputs"]] == [10, 20]
+
+    basis["chain"]["nodes"]["4"]["estimated_job_cost"] = None
+    partial = calculate_audit(basis, {"prices": {}, "sales": {}, "charges": []})
+    fees = audit_production_fees(partial)
+    assert fees["plan"] == {"value": Decimal(30), "missing": True}
+    assert [estimate for _, estimate in fees["outputs"]] == [
+        {"value": Decimal(10), "missing": True},
+        {"value": Decimal(20), "missing": True},
+    ]
 
 
 def test_target_is_also_consumed_and_extra_stock_has_cost_without_revenue():
@@ -88,6 +106,7 @@ def test_target_is_also_consumed_and_extra_stock_has_cost_without_revenue():
     assert audit["retained_cost"] == 12
     assert audit["totals"]["cost"] == 53
     assert audit["totals"]["revenue"] == 102
+    assert audit_production_fees(audit)["plan"]["value"] == 26
 
     basis["quotes"]["sell_prices"] = {}
     audit = calculate_audit(basis, {"prices": {}, "sales": {}, "charges": []})
@@ -152,6 +171,9 @@ def test_preview_save_and_reopen_audit_after_plan_changes_and_deletion(
     assert saved_url.encode() in client.get(history).content
     saved = client.get(saved_url)
     assert Decimal(saved.context["result"]["totals"]["profit"]) == 2380
+    assert saved.context["production_fees"]["plan"]["value"] == 10
+    assert b"Estimated production fees included in cost" in saved.content
+    assert b"Direct production fees" in saved.content
     assert b"Manual ISK / unit" not in saved.content
 
     plan.snapshot["market_prices"]["sell_prices"]["5"] = "12"
@@ -170,7 +192,9 @@ def test_preview_save_and_reopen_audit_after_plan_changes_and_deletion(
     client.force_login(user)
     plan.delete()
     assert saved_url.encode() in client.get(all_audits).content
-    assert client.get(saved_url).context["result"] == saved.context["result"]
+    reopened = client.get(saved_url)
+    assert reopened.context["result"] == saved.context["result"]
+    assert reopened.context["production_fees"]["plan"]["value"] == 10
 
 
 def test_legacy_plan_can_save_and_invalid_amounts_keep_a_draft(user, client, types):
@@ -191,6 +215,10 @@ def test_legacy_plan_can_save_and_invalid_amounts_keep_a_draft(user, client, typ
     response = client.post(url, {"revision": revision, "action": "save"})
     assert response.status_code == 302
     assert ProfitabilityAudit.objects.get().snapshot["result"]["totals"]["profit"] is None
+    assert client.get(response.url).context["production_fees"]["plan"] == {
+        "value": None,
+        "missing": True,
+    }
 
 
 def test_revise_saved_audit_with_original_quantities_and_quotes(user, other_user, client, types):

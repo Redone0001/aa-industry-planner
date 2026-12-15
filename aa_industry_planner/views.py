@@ -113,7 +113,7 @@ from .services.presentation import (
     visible_stock_details,
 )
 from .services.production_queue import production_queue as build_production_queue
-from .services.profitability import audit_basis, calculate_audit
+from .services.profitability import audit_basis, audit_production_fees, calculate_audit
 from .services.readiness import annotate_steps, job_inputs_for_plan, multibuy_line, multibuy_text
 from .services.scheduling import estimate_schedule, target_production
 from .services.sync import disconnect_source
@@ -366,6 +366,7 @@ def _profitability_editor(request, basis, *, plan_id, source=None):
         source=source,
         basis=basis,
         result=result,
+        production_fees=audit_production_fees(result),
         adjustment_draft=form["adjustments"].value() if form.errors else "",
         form=form,
         revision=revision,
@@ -380,6 +381,7 @@ def _profitability_editor(request, basis, *, plan_id, source=None):
 def profitability_audit(request, audit_id):
     audit = get_object_or_404(ProfitabilityAudit, pk=audit_id, user=request.user)
     basis = audit.snapshot["basis"]
+    result = audit.snapshot["result"]
     return page(
         request,
         "profitability",
@@ -387,7 +389,8 @@ def profitability_audit(request, audit_id):
         revisions=audit.revisions.filter(user=request.user).defer("snapshot"),
         plan_id=audit.plan_id,
         basis=basis,
-        result=audit.snapshot["result"],
+        result=result,
+        production_fees=audit_production_fees(result),
         prices_fetched_at=parse_datetime(basis["quotes"].get("fetched_at") or ""),
     )
 

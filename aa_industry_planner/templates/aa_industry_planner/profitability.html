@@ -63,6 +63,7 @@
     <div><dt>Profit</dt><dd>{{ result.totals.profit|floatformat:"-2g"|default:"—" }}{% if result.totals.profit != None %} ISK{% endif %}</dd></div>
     <div><dt>Margin</dt><dd>{% if result.totals.margin != None %}{{ result.totals.margin|percentage }}{% else %}—{% endif %}</dd></div>
   </dl>
+  <p class="small mb-2"><strong>Estimated production fees included in cost</strong> · {% include 'aa_industry_planner/audit_fee.html' with amount=production_fees.plan.value partial=production_fees.plan.missing only %}</p>
   <p class="small mb-2">Whole-plan extra costs · {{ result.plan_extra|floatformat:"-2g" }} ISK{% if result.has_retained %} · Extra intermediate stock · {{ result.retained_cost|floatformat:"-2g"|default:"—" }} ISK{% endif %}</p>
   {% if result.totals.profit == None %}<p class="text-warning mb-2">Profit is unavailable until all required prices and installation fees are known.</p>{% endif %}
   <p class="small text-body-secondary mb-0">{% if prices_fetched_at %}Jita quotes fetched {{ prices_fetched_at|date:'d M Y H:i T' }}.{% else %}No dated Jita quotes were saved.{% endif %}{% if basis.quotes.refresh_failed %} The last price refresh failed.{% endif %}</p>
@@ -81,12 +82,15 @@
     <table class="table table-sm align-middle mb-0">
       <thead><tr><th scope="col">Item</th><th scope="col" class="number">Units</th><th scope="col" class="number">Cost / unit</th><th scope="col" class="number">Total cost</th><th scope="col">Sale price / unit</th><th scope="col" class="number">Revenue</th><th scope="col" class="number">Profit</th><th scope="col" class="number">Margin</th></tr></thead>
       <tbody>
-      {% for row in result.outputs %}
+      {% for row, fees in production_fees.outputs %}
         <tr>
           <th scope="row"><a href="#audit-item-{{ row.id }}">{{ row.name }}</a></th>
           <td class="number">{{ row.quantity|quantity }}</td>
           <td class="number text-nowrap">{{ row.unit_cost|floatformat:"-4g"|default:"—" }}</td>
-          <td class="number text-nowrap">{{ row.cost|floatformat:"-2g"|default:"—" }}</td>
+          <td class="number">
+            <span class="text-nowrap">{{ row.cost|floatformat:"-2g"|default:"—" }}</span>
+            <small>Production fees · {% include 'aa_industry_planner/audit_fee.html' with amount=fees.value partial=fees.missing only %}</small>
+          </td>
           <td>
             <div class="text-nowrap mb-1">{{ row.sale_unit|floatformat:"-4g"|default:"—" }} <small class="d-inline">{{ row.price_label }}</small></div>
             {% include 'aa_industry_planner/audit_price.html' with row=row kind='sale' editable=form only %}
@@ -103,7 +107,7 @@
 
 <section class="aip-panel card" aria-labelledby="profitability-components">
   <h3 class="h5" id="profitability-components">Build costs and inputs</h3>
-  <p class="small text-body-secondary">Shared batches are allocated by the number of units each item needs. Required units absorb the cost of whole runs. A built input shows its production cost and the unit value used by consuming steps.</p>
+  <p class="small text-body-secondary">Shared batches are allocated by the number of units each item needs. Required units absorb the cost of whole runs. A price override replaces the built input’s production cost, including its fees, for the steps that consume it.</p>
   {% for row in result.items %}
   <details class="aip-audit-item" id="audit-item-{{ row.id }}" {% if row.price_mode %}open{% endif %}>
     <summary>
@@ -111,13 +115,13 @@
       <span class="aip-audit-item-cost">
         <span>{{ row.quantity|quantity }} units · {% if row.made %}Build{% else %}Purchase{% endif %}</span>
         <strong>{{ row.cost|floatformat:"-2g"|default:"—" }}{% if row.cost != None %} ISK{% endif %}</strong>
+        {% if row.made %}<span class="small">Direct production fees · {% include 'aa_industry_planner/audit_fee.html' with amount=row.installation only %}</span>{% endif %}
       </span>
     </summary>
     <div class="aip-audit-item-body">
       <dl class="aip-audit-item-facts small">
         {% if row.made %}
         <div><dt>Batch output</dt><dd>{{ row.output|quantity }}</dd></div>
-        <div><dt>Installation</dt><dd>{{ row.installation|floatformat:"-2g"|default:"—" }} ISK</dd></div>
         {% endif %}
         <div><dt>Extra costs</dt><dd>{{ row.extra|floatformat:"-2g" }} ISK</dd></div>
         <div><dt>Cost / required unit</dt><dd>{{ row.unit_cost|floatformat:"-4g"|default:"—" }} ISK</dd></div>
