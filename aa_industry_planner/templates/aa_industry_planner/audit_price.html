@@ -1,12 +1,22 @@
-{% load industry l10n %}
-{% if editable %}
-<div class="aip-audit-price" data-price-kind="{{ kind }}" data-item="{{ row.id }}" data-mode="{{ row.price_mode }}">
-  <div class="btn-group btn-group-sm" role="group" aria-label="Jita prices for {{ row.name }}">
-    <button type="button" class="btn btn-outline-secondary" data-price-mode="buy" aria-pressed="{% if row.price_mode == 'buy' %}true{% else %}false{% endif %}" title="Jita buy{% if row.quotes.buy != None %} · {{ row.quotes.buy|exact_number }} ISK{% else %} unavailable{% endif %}" {% if row.quotes.buy == None %}disabled{% endif %}>Jita buy</button>
-    <button type="button" class="btn btn-outline-secondary" data-price-mode="sell" aria-pressed="{% if row.price_mode == 'sell' %}true{% else %}false{% endif %}" title="Jita sell{% if row.quotes.sell != None %} · {{ row.quotes.sell|exact_number }} ISK{% else %} unavailable{% endif %}" {% if row.quotes.sell == None %}disabled{% endif %}>Jita sell</button>
-    <button type="button" class="btn btn-outline-secondary" data-price-mode="split" aria-pressed="{% if row.price_mode == 'split' %}true{% else %}false{% endif %}" title="Jita midpoint{% if row.quotes.split != None %} · {{ row.quotes.split|exact_number }} ISK{% else %} unavailable{% endif %}" {% if row.quotes.split == None %}disabled{% endif %}>Split</button>
+{% load l10n %}
+<div class="aip-audit-price" data-price-kind="{{ kind }}" data-item="{{ row.id }}"
+     data-mode="{{ row.price_mode }}" data-default-mode="{% if kind == 'sale' %}buy{% elif not row.made %}sell{% endif %}">
+  <div>
+    <label class="form-label mb-1" for="audit-{{ kind }}-price-{{ row.id }}">
+      {% if kind == 'sale' %}Selling price per unit (ISK){% else %}Manual input price per unit (ISK){% endif %}
+    </label>
+    <div class="aip-audit-amount-entry" data-isk-field>
+      <input id="audit-{{ kind }}-price-{{ row.id }}" type="text" inputmode="decimal" maxlength="48"
+             autocomplete="off" class="form-control form-control-sm" data-manual-price data-isk-input
+             aria-label="{% if kind == 'sale' %}Selling price per unit (ISK){% else %}Manual input price per unit (ISK){% endif %} for {{ row.name }}"
+             placeholder="e.g. 3000000" value="{{ row.manual_price|default_if_none:''|unlocalize }}">
+      <output for="audit-{{ kind }}-price-{{ row.id }}" class="aip-audit-amount-preview small" data-isk-preview hidden></output>
+      <button type="button" class="btn btn-outline-secondary btn-sm" aria-label="Reset {{ kind }} price for {{ row.name }}" data-price-mode="" {% if not row.price_mode %}hidden{% endif %}>Reset</button>
+    </div>
   </div>
-  <input type="text" inputmode="decimal" maxlength="48" autocomplete="off" class="form-control form-control-sm" data-manual-price aria-label="Manual {{ kind }} price per unit for {{ row.name }} (ISK)" placeholder="Manual ISK / unit" value="{{ row.manual_price|default_if_none:''|unlocalize }}">
-  <button type="button" class="btn btn-link btn-sm" aria-label="Reset {{ kind }} price for {{ row.name }}" data-price-mode="">Reset</button>
+  <div class="aip-audit-quotes" role="group" aria-label="Jita prices for {{ row.name }}">
+    {% include 'aa_industry_planner/audit_quote.html' with mode='buy' label='Jita buy' amount=row.quotes.buy current=row.price_mode only %}
+    {% include 'aa_industry_planner/audit_quote.html' with mode='sell' label='Jita sell' amount=row.quotes.sell current=row.price_mode only %}
+    {% include 'aa_industry_planner/audit_quote.html' with mode='split' label='Split' amount=row.quotes.split current=row.price_mode only %}
+  </div>
 </div>
-{% endif %}

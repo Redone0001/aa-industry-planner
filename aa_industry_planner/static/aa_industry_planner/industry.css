@@ -105,6 +105,36 @@
 .aip .number { text-align: right; font-variant-numeric: tabular-nums; }
 .aip .table th { white-space: nowrap; }
 .aip .table td > small { margin-top: .25rem; }
+.aip-audit-page {
+  --aip-audit-border: color-mix(in srgb, var(--bs-body-color) 65%, var(--bs-body-bg));
+  --aip-audit-surface: color-mix(in srgb, var(--bs-body-bg) 91%, var(--bs-body-color));
+  --aip-audit-link: color-mix(in srgb, var(--bs-body-color) 68%, var(--bs-link-color));
+}
+.aip-audit-page :is(.btn-outline-primary, .btn-outline-secondary) {
+  --bs-btn-color: var(--bs-body-color);
+  --bs-btn-border-color: var(--aip-audit-border);
+  --bs-btn-hover-color: var(--bs-body-color);
+  --bs-btn-hover-bg: var(--aip-audit-surface);
+  --bs-btn-hover-border-color: var(--bs-body-color);
+  --bs-btn-active-color: var(--bs-body-bg);
+  --bs-btn-active-bg: var(--bs-body-color);
+  --bs-btn-active-border-color: var(--bs-body-color);
+  --bs-btn-disabled-color: var(--bs-body-color);
+  --bs-btn-disabled-border-color: var(--aip-audit-border);
+  color: var(--bs-btn-color);
+  border-color: var(--bs-btn-border-color);
+}
+.aip-audit-page :is(.btn-outline-primary, .btn-outline-secondary):hover {
+  color: var(--bs-btn-hover-color);
+  border-color: var(--bs-btn-hover-border-color);
+  background-color: var(--bs-btn-hover-bg);
+}
+.aip-audit-page :is(.form-control, .form-select) { border-color: var(--aip-audit-border); }
+.aip-audit-page :is(a, button, input, select, summary):focus-visible {
+  outline: 2px solid var(--bs-body-color);
+  outline-offset: 2px;
+}
+.aip-audit-page :is(.aip-panel, .aip-section-heading) a:not(.btn) { color: var(--aip-audit-link); }
 .aip-audit-totals,
 .aip-audit-item-facts {
   display: grid;
@@ -140,25 +170,62 @@
   color: var(--bs-secondary-color, var(--bs-body-color));
 }
 .aip-audit-item-body { padding: .25rem 0 1rem 1rem; }
+.aip-audit-sales {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+  gap: .75rem;
+}
+.aip-audit-sale {
+  min-width: 0;
+  border: 1px solid var(--bs-border-color);
+  border-radius: var(--bs-border-radius);
+  padding: .75rem;
+}
 .aip-audit-price {
+  display: grid;
+  gap: .5rem;
+  max-width: 32rem;
+}
+.aip-audit-amount-entry {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: .4rem;
+  gap: .45rem;
 }
-.aip-audit-price input { flex: 0 1 9rem; }
-.aip-audit-price .btn-group { white-space: nowrap; }
-.aip-audit-price .btn-group .btn {
-  --bs-btn-color: var(--bs-body-color);
-  --bs-btn-border-color: color-mix(in srgb, var(--bs-body-color) 55%, var(--bs-body-bg));
+.aip-audit-amount-entry > :is(input, label) { flex: 1 1 6rem; min-width: 0; }
+.aip-audit-amount-preview {
+  flex: 0 0 auto;
+  max-width: 45%;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  overflow-wrap: anywhere;
 }
-.aip-audit-price .btn-group [aria-pressed="true"] { color: var(--bs-body-bg); background: var(--bs-body-color); }
+.aip-audit-quotes {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: .35rem;
+}
+.aip-audit-quotes .btn {
+  display: grid;
+  align-content: center;
+  padding-inline: .25rem;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+  transition: none;
+}
+.aip-audit-quote-value { margin-top: .125rem; font-size: .75rem; }
+.aip-audit-page .aip-audit-quotes [aria-pressed="true"] {
+  color: var(--bs-body-bg);
+  border-color: var(--bs-body-color);
+  background: var(--bs-body-color);
+}
 .aip-audit-charge {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
   align-items: end;
   gap: .5rem;
 }
+.aip-audit-charge-amount { align-items: end; }
+.aip-audit-charge-amount output { padding-bottom: .35rem; }
 .aip-audit-charge button { justify-self: start; }
 .aip-low-row td:first-child { border-left: .25rem solid var(--bs-warning); }
 .aip .errorlist { color: var(--bs-danger); list-style: none; padding: 0; font-size: .875rem; }

@@ -15,13 +15,33 @@
   const charges = form.querySelector("[data-audit-charges]");
   const template = form.querySelector("[data-charge-template]");
   const dirty = form.querySelector("[data-audit-dirty]");
+  const compactISK = new Intl.NumberFormat("en-US", {notation: "compact", maximumFractionDigits: 2});
+  const smallISK = new Intl.NumberFormat("en-US", {maximumFractionDigits: 8});
+
+  function showAmount(input) {
+    const preview = input.closest("[data-isk-field]").querySelector("[data-isk-preview]");
+    const raw = input.value.trim();
+    const value = Number(raw);
+    const valid = /^\+?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(raw) && Number.isFinite(value);
+    const formatter = value >= 1000 ? compactISK : smallISK;
+    preview.textContent = valid ? `${formatter.format(value)} ISK` : "";
+    preview.hidden = !valid;
+  }
 
   function setMode(group, mode) {
     group.dataset.mode = mode;
+    const selected = mode || group.dataset.defaultMode;
     for (const button of group.querySelectorAll("[data-price-mode]")) {
-      button.setAttribute("aria-pressed", String(Boolean(mode) && button.dataset.priceMode === mode));
+      const option = button.dataset.priceMode;
+      if (option) {
+        button.setAttribute("aria-pressed", String(!button.disabled && option === selected));
+      } else {
+        button.hidden = !mode;
+      }
     }
-    if (mode !== "manual") group.querySelector("[data-manual-price]").value = "";
+    const input = group.querySelector("[data-manual-price]");
+    if (mode !== "manual") input.value = "";
+    showAmount(input);
   }
 
   function addCharge(values = {}) {
@@ -64,6 +84,8 @@
   }
 
   restoreDraft();
+  for (const group of groups) setMode(group, group.dataset.mode);
+  for (const input of charges.querySelectorAll("[data-isk-input]")) showAmount(input);
   form.querySelector("[data-add-charge]").hidden = false;
   for (const button of form.querySelectorAll("button[type=submit]")) button.disabled = false;
 
@@ -71,7 +93,9 @@
     const button = event.target.closest("button");
     if (!button) return;
     if (button.hasAttribute("data-price-mode")) {
-      setMode(button.closest("[data-price-kind]"), button.dataset.priceMode);
+      const group = button.closest("[data-price-kind]");
+      setMode(group, button.dataset.priceMode);
+      if (!button.dataset.priceMode) group.querySelector("[data-manual-price]").focus();
     } else if (button.hasAttribute("data-add-charge")) {
       addCharge().querySelector("[data-charge-description]").focus();
     } else if (button.hasAttribute("data-remove-charge")) {
@@ -87,8 +111,9 @@
     const input = event.target;
     if (input.hasAttribute("data-manual-price")) {
       setMode(input.closest("[data-price-kind]"), input.value.trim() ? "manual" : "");
-    } else if (!input.closest("[data-charge]")) {
-      return;
+    } else {
+      if (!input.closest("[data-charge]")) return;
+      if (input.hasAttribute("data-isk-input")) showAmount(input);
     }
     dirty.hidden = false;
   });

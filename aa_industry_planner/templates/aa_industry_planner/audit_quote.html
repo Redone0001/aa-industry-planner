@@ -1,0 +1,9 @@
+{% load industry %}
+<button type="button" class="btn btn-outline-secondary btn-sm"
+        data-price-mode="{{ mode }}" aria-pressed="{% if current == mode %}true{% else %}false{% endif %}"
+        {% if amount == None %}disabled{% else %}title="{{ amount|exact_number }} ISK"{% endif %}>
+  {{ label }}
+  <span class="aip-audit-quote-value">
+    {% if amount == None %}Unavailable{% elif amount >= 1000000 %}{{ amount|compact_isk }}{% else %}{{ amount|floatformat:"-4g" }} ISK{% endif %}
+  </span>
+</button>

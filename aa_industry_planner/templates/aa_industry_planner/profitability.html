@@ -1,5 +1,6 @@
 {% extends 'aa_industry_planner/base.html' %}
 {% load industry static %}
+{% block industry_page_class %} aip-audit-page{% endblock %}
 {% block industry_content %}
 <div class="aip-section-heading">
   <div>
@@ -69,12 +70,29 @@
   <p class="small text-body-secondary mb-0">{% if prices_fetched_at %}Jita quotes fetched {{ prices_fetched_at|date:'d M Y H:i T' }}.{% else %}No dated Jita quotes were saved.{% endif %}{% if basis.quotes.refresh_failed %} The last price refresh failed.{% endif %}</p>
   {% if basis.legacy_estimate %}<p class="small text-warning mt-2 mb-0">This older plan’s full estimate uses the recipes and facilities available when the audit was calculated.</p>{% endif %}
   <nav class="aip-actions small mt-3" aria-label="Audit sections">
+    {% if form %}<a href="#profitability-selling-prices">Selling prices</a>{% endif %}
     <a href="#profitability-outputs">Final outputs</a>
     <a href="#profitability-components">Build costs and inputs</a>
     <a href="#profitability-extra-costs">Extra costs</a>
     {% if form %}<a href="#profitability-save">{% if source %}Save new version{% else %}Save audit{% endif %}</a>{% endif %}
   </nav>
 </section>
+
+{% if form %}
+<section class="aip-panel card" aria-labelledby="profitability-selling-prices">
+  <h3 class="h5" id="profitability-selling-prices">Selling prices</h3>
+  <p class="small text-body-secondary">Enter a price per unit or choose a saved Jita quote for each finished product. Recalculate to update revenue and profit.</p>
+  <div class="aip-audit-sales">
+    {% for row in result.outputs %}
+    <div class="aip-audit-sale">
+      <h4 class="h6 mb-2">{{ row.name }} <span class="fw-normal text-body-secondary">· {{ row.quantity|quantity }} units</span></h4>
+      {% include 'aa_industry_planner/audit_price.html' with row=row kind='sale' only %}
+    </div>
+    {% endfor %}
+  </div>
+  <button type="submit" class="btn btn-outline-primary btn-sm align-self-start mt-3" name="action" value="preview" disabled>Recalculate profitability</button>
+</section>
+{% endif %}
 
 <section class="aip-panel card" aria-labelledby="profitability-outputs">
   <h3 class="h5" id="profitability-outputs">Final outputs</h3>
@@ -92,8 +110,7 @@
             <small>Production fees · {% include 'aa_industry_planner/audit_fee.html' with amount=fees.value partial=fees.missing only %}</small>
           </td>
           <td>
-            <div class="text-nowrap mb-1">{{ row.sale_unit|floatformat:"-4g"|default:"—" }} <small class="d-inline">{{ row.price_label }}</small></div>
-            {% include 'aa_industry_planner/audit_price.html' with row=row kind='sale' editable=form only %}
+            <div class="text-nowrap">{{ row.sale_unit|floatformat:"-4g"|default:"—" }} <small class="d-inline">{{ row.price_label }}</small></div>
           </td>
           <td class="number text-nowrap">{{ row.revenue|floatformat:"-2g"|default:"—" }}</td>
           <td class="number text-nowrap">{{ row.profit|floatformat:"-2g"|default:"—" }}</td>
@@ -128,7 +145,7 @@
       </dl>
       {% if row.input_priced %}
       <p class="mb-1"><strong>Input value / unit</strong> · {{ row.input_unit|floatformat:"-4g"|default:"—" }} ISK <span class="small text-body-secondary">({{ row.price_label }}{% if row.input_value_has_extra %} plus extra costs{% endif %})</span></p>
-      {% include 'aa_industry_planner/audit_price.html' with row=row kind='input' editable=form only %}
+      {% if form %}{% include 'aa_industry_planner/audit_price.html' with row=row kind='input' only %}{% endif %}
       {% endif %}
       {% if row.inputs %}
       <div class="table-responsive mt-2">

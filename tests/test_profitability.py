@@ -143,7 +143,15 @@ def test_preview_save_and_reopen_audit_after_plan_changes_and_deletion(
     assert url.encode() in client.get(drilldown).content
     initial = client.get(url)
     assert initial.context["result"]["totals"]["cost"] == 1690
-    assert b'data-price-mode="split"' in initial.content
+    selling_prices = initial.content.split(b'id="profitability-selling-prices"', 1)[1].split(
+        b"</section>", 1
+    )[0]
+    assert (
+        b'id="audit-sale-price-1"' in selling_prices
+        and b'id="audit-sale-price-2"' in selling_prices
+    )
+    assert b'title="100 ISK"' in selling_prices
+    assert b'data-price-mode="split"' in selling_prices and b"data-isk-preview" in selling_prices
     data = {
         "name": "Hauling estimate",
         "revision": initial.context["revision"],
@@ -174,7 +182,7 @@ def test_preview_save_and_reopen_audit_after_plan_changes_and_deletion(
     assert saved.context["production_fees"]["plan"]["value"] == 10
     assert b"Estimated production fees included in cost" in saved.content
     assert b"Direct production fees" in saved.content
-    assert b"Manual ISK / unit" not in saved.content
+    assert b"data-manual-price" not in saved.content
 
     plan.snapshot["market_prices"]["sell_prices"]["5"] = "12"
     plan.save(update_fields=["snapshot"])
