@@ -17,6 +17,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.template.loader import render_to_string
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods, require_POST
 from eve_sde.models import ItemType, NPCStation
@@ -58,12 +59,14 @@ from .models import (
     PlanChecklistItem,
     PlanStep,
     ProductionPlan,
+    ProfitabilityAudit,
     ReplenishmentTask,
     SavedStorageLocation,
     SlotMonitorState,
     SystemCostIndex,
     UserPreferences,
 )
+from .profitability_forms import ProfitabilityForm
 from .services.blueprints import (
     FormulaSupply,
     installed_blueprints,
@@ -97,7 +100,7 @@ from .services.locations import (
     lookup_storage_name,
     storage_choices,
 )
-from .services.planning import create_plan_for_targets, intermediate_items
+from .services.planning import create_plan_for_targets, intermediate_items, json_safe
 from .services.planning import refresh_plan as refresh_production_plan
 from .services.presentation import (
     fee_presentation,
@@ -110,6 +113,7 @@ from .services.presentation import (
     visible_stock_details,
 )
 from .services.production_queue import production_queue as build_production_queue
+from .services.profitability import audit_basis, calculate_audit
 from .services.readiness import annotate_steps, job_inputs_for_plan, multibuy_line, multibuy_text
 from .services.scheduling import estimate_schedule, target_production
 from .services.sync import disconnect_source
@@ -290,6 +294,90 @@ def plan_drilldown_view(request, pk):
     except PlanningError as exc:
         return page(request, "plan_drilldown", plan=production, calculation_error=str(exc))
     return page(request, "plan_drilldown", plan=production, drilldown=drilldown)
+
+
+@planner_access
+@require_http_methods(["GET", "POST"])
+@never_cache
+@transaction.atomic
+def plan_profitability(request, pk):
+    plans = user_plans(request.user)
+    if request.method == "POST":
+        plans = plans.select_related(None).select_for_update()
+    production = get_object_or_404(plans, pk=pk)
+    try:
+        basis = audit_basis(request.user, production)
+    except PlanningError as exc:
+        return page(request, "profitability", plan_id=pk, calculation_error=str(exc))
+
+    revision = sha256(json.dumps(basis, sort_keys=True).encode()).hexdigest()
+    form = ProfitabilityForm(
+        request.POST if request.method == "POST" else None,
+        basis=basis,
+        initial={"revision": revision},
+    )
+    adjustments = {"prices": {}, "sales": {}, "charges": []}
+    changed = False
+    valid = form.is_valid()
+    if valid:
+        adjustments = form.cleaned_data["adjustments"]
+        changed = form.cleaned_data["revision"] != revision
+    result = calculate_audit(basis, adjustments)
+    if valid and not changed and request.POST.get("action") == "save":
+        audit = ProfitabilityAudit.objects.create(
+            user=request.user,
+            plan=production,
+            name=form.cleaned_data["name"],
+            plan_name=basis["plan_name"],
+            snapshot=json_safe({"basis": basis, "adjustments": adjustments, "result": result}),
+        )
+        return redirect("aa_industry_planner:profitability_audit", audit_id=audit.pk)
+
+    return page(
+        request,
+        "profitability",
+        plan_id=pk,
+        basis=basis,
+        result=result,
+        adjustment_draft=form["adjustments"].value() if form.errors else "",
+        form=form,
+        revision=revision,
+        basis_changed=changed,
+        prices_fetched_at=parse_datetime(basis["quotes"].get("fetched_at") or ""),
+    )
+
+
+@planner_access
+@require_http_methods(["GET"])
+@never_cache
+def profitability_audit(request, audit_id):
+    audit = get_object_or_404(ProfitabilityAudit, pk=audit_id, user=request.user)
+    basis = audit.snapshot["basis"]
+    return page(
+        request,
+        "profitability",
+        audit=audit,
+        plan_id=audit.plan_id,
+        basis=basis,
+        result=audit.snapshot["result"],
+        prices_fetched_at=parse_datetime(basis["quotes"].get("fetched_at") or ""),
+    )
+
+
+@planner_access
+@require_http_methods(["GET"])
+@never_cache
+def profitability_audits(request, pk=None):
+    audits = ProfitabilityAudit.objects.filter(user=request.user).defer("snapshot")
+    if pk is not None:
+        get_object_or_404(user_plans(request.user).defer("snapshot"), pk=pk)
+        audits = audits.filter(plan_id=pk)
+    return page(
+        request,
+        "profitability_audits",
+        plan_id=pk,
+        audits=Paginator(audits, 30).get_page(request.GET.get("page")),
+    )
 
 
 def _plan_material_view(production, steps, locations, stock=None):

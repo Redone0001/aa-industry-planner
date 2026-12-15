@@ -105,6 +105,61 @@
 .aip .number { text-align: right; font-variant-numeric: tabular-nums; }
 .aip .table th { white-space: nowrap; }
 .aip .table td > small { margin-top: .25rem; }
+.aip-audit-totals,
+.aip-audit-item-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  gap: .75rem 1rem;
+}
+.aip-audit-totals { grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr)); }
+.aip-audit-totals > div {
+  border: 1px solid var(--bs-border-color);
+  border-radius: var(--bs-border-radius);
+  padding: .75rem;
+}
+.aip-audit-totals dd {
+  font-size: 1.15rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.aip-audit-totals dd,
+.aip-audit-item-facts dd { margin: 0; }
+.aip-audit-item {
+  border-top: 1px solid var(--bs-border-color);
+  scroll-margin-top: 1rem;
+}
+.aip-audit-item > summary {
+  cursor: pointer;
+  padding: .65rem 0;
+}
+.aip-audit-item-cost {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: .25rem .75rem;
+  margin-inline-start: .5rem;
+  color: var(--bs-secondary-color, var(--bs-body-color));
+}
+.aip-audit-item-body { padding: .25rem 0 1rem 1rem; }
+.aip-audit-price {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .4rem;
+}
+.aip-audit-price input { flex: 0 1 9rem; }
+.aip-audit-price .btn-group { white-space: nowrap; }
+.aip-audit-price .btn-group .btn {
+  --bs-btn-color: var(--bs-body-color);
+  --bs-btn-border-color: color-mix(in srgb, var(--bs-body-color) 55%, var(--bs-body-bg));
+}
+.aip-audit-price .btn-group [aria-pressed="true"] { color: var(--bs-body-bg); background: var(--bs-body-color); }
+.aip-audit-charge {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  align-items: end;
+  gap: .5rem;
+}
+.aip-audit-charge button { justify-self: start; }
 .aip-low-row td:first-child { border-left: .25rem solid var(--bs-warning); }
 .aip .errorlist { color: var(--bs-danger); list-style: none; padding: 0; font-size: .875rem; }
 .aip form > .form-label:not(:first-child) { margin-top: .75rem; }

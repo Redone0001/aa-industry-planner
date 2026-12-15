@@ -28,7 +28,13 @@
   </section>
   <div>
     <section class="aip-panel card">
-      <div class="aip-section-heading"><h2 class="h5">Active plans</h2><a href="{% url 'aa_industry_planner:production_queue' %}">Combined view →</a></div>
+      <div class="aip-section-heading">
+        <h2 class="h5">Active plans</h2>
+        <div class="aip-actions">
+          <a href="{% url 'aa_industry_planner:profitability_audits' %}">Saved audits</a>
+          <a href="{% url 'aa_industry_planner:production_queue' %}">Combined view →</a>
+        </div>
+      </div>
       <div class="aip-list">{% for plan in plans %}<a href="{% url 'aa_industry_planner:plan' plan.pk %}"><div><strong>{{ plan.name|default:plan.item_type.name }}</strong><small>{% include 'aa_industry_planner/plan_targets.html' %}</small></div><span>{{ plan.calculated_at|date:'d M Y H:i' }}</span></a>{% empty %}<div class="aip-empty compact"><p>No active plans.</p></div>{% endfor %}</div>
     </section>
     <section class="aip-panel card">

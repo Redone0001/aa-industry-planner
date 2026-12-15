@@ -1,0 +1,16 @@
+{% load l10n %}
+<div class="aip-audit-charge mb-3" data-charge>
+  <label class="form-label mb-0">Applies to
+    <select class="form-select form-select-sm" data-charge-item>
+      <option value="">Whole plan</option>
+      {% for item in items %}<option value="{{ item.id }}" {% if item.id == charge.item %}selected{% endif %}>{{ item.name }}</option>{% endfor %}
+    </select>
+  </label>
+  <label class="form-label mb-0">Description
+    <input type="text" class="form-control form-control-sm" data-charge-description maxlength="120" value="{{ charge.description|default:'' }}" placeholder="e.g. Hauling">
+  </label>
+  <label class="form-label mb-0">Amount (ISK)
+    <input type="text" inputmode="decimal" class="form-control form-control-sm" data-charge-amount maxlength="48" value="{{ charge.amount|default:''|unlocalize }}">
+  </label>
+  <button type="button" class="btn btn-outline-secondary btn-sm" data-remove-charge>Remove</button>
+</div>

@@ -1,0 +1,35 @@
+{% extends 'aa_industry_planner/base.html' %}
+{% block industry_content %}
+<section class="aip-panel card">
+  <div class="aip-section-heading">
+    <h2 class="h5">Saved profitability audits</h2>
+    <div class="aip-actions">
+      {% if plan_id %}
+      <a class="btn btn-outline-secondary" href="{% url 'aa_industry_planner:profitability_audits' %}">All saved audits</a>
+      <a class="btn btn-outline-primary" href="{% url 'aa_industry_planner:plan_drilldown' plan_id %}">Back to drilldown</a>
+      {% else %}
+      <a class="btn btn-outline-primary" href="{% url 'aa_industry_planner:plans' %}">Back to production</a>
+      {% endif %}
+    </div>
+  </div>
+  <div class="aip-list">
+    {% for audit in audits %}
+    <a href="{% url 'aa_industry_planner:profitability_audit' audit.pk %}">
+      <div><strong>{{ audit.name|default:audit.plan_name }}</strong>
+        {% if audit.name %}<small>{{ audit.plan_name }}</small>{% endif %}
+      </div>
+      <span>{{ audit.created_at|date:'d M Y H:i T' }}</span>
+    </a>
+    {% empty %}
+    <p class="text-body-secondary mb-0">No profitability audits saved yet.</p>
+    {% endfor %}
+  </div>
+  {% if audits.has_other_pages %}
+  <nav aria-label="Audit pages" class="aip-actions mt-3">
+    {% if audits.has_previous %}<a class="btn btn-sm btn-outline-secondary" href="?page={{ audits.previous_page_number }}">Previous</a>{% endif %}
+    <span>Page {{ audits.number }} of {{ audits.paginator.num_pages }}</span>
+    {% if audits.has_next %}<a class="btn btn-sm btn-outline-secondary" href="?page={{ audits.next_page_number }}">Next</a>{% endif %}
+  </nav>
+  {% endif %}
+</section>
+{% endblock %}

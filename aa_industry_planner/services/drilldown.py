@@ -23,15 +23,13 @@ from .planning import calculate_targets, saved_blueprint_overrides
 from .scheduling import remaining_work, stock_consumption_since, target_production
 
 
-def plan_drilldown(user, production, steps):
-    """Price the whole chain, then overlay the saved plan's current and historical work."""
+def full_production(user, production):
+    """Read the stock-free estimate, with the original fallback for older plans."""
     saved = production.snapshot
-    quotes = saved.get("market_prices", {})
-    markets = saved_market_prices(quotes)
     full = saved.get("full_production")
     legacy_estimate = full is None
     if legacy_estimate:
-        _, full = calculate_targets(
+        _, calculated = calculate_targets(
             user,
             {item.pk: amount for item, amount in production.targets},
             use_inventory=False,
@@ -39,12 +37,23 @@ def plan_drilldown(user, production, steps):
             default_te=production.default_time_efficiency,
             blueprint_overrides=saved_blueprint_overrides(production),
             buy_item_ids=set(map(int, saved.get("purchase_choices", {}))),
+            save_full_estimate=True,
             intermediate_quantities={
                 int(tid): amount for tid, amount in saved.get("intermediate_quantities", {}).items()
             },
         )
+        full = calculated["full_production"]
     if "error" in full:
         raise PlanningError(full["error"])
+    return full, legacy_estimate
+
+
+def plan_drilldown(user, production, steps):
+    """Price the whole chain, then overlay the saved plan's current and historical work."""
+    saved = production.snapshot
+    quotes = saved.get("market_prices", {})
+    markets = saved_market_prices(quotes)
+    full, legacy_estimate = full_production(user, production)
     work, _ = remaining_work(
         steps,
         target_demand=target_production(saved),

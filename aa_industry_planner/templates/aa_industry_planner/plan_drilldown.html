@@ -7,7 +7,11 @@
     {% if plan.name %}<p>{{ plan.name }}</p>{% endif %}
     <p>{% include 'aa_industry_planner/plan_targets.html' %}</p>
   </div>
-  <a class="btn btn-outline-primary" href="{% url 'aa_industry_planner:plan' plan.pk %}">Back to plan</a>
+  <div class="aip-actions">
+    {% if not calculation_error %}<a class="btn btn-primary" href="{% url 'aa_industry_planner:plan_profitability' plan.pk %}">Check profitability</a>{% endif %}
+    <a class="btn btn-outline-secondary" href="{% url 'aa_industry_planner:plan_profitability_audits' plan.pk %}">Saved audits</a>
+    <a class="btn btn-outline-primary" href="{% url 'aa_industry_planner:plan' plan.pk %}">Back to plan</a>
+  </div>
 </div>
 {% if calculation_error %}
 <p class="alert alert-warning">{{ calculation_error }}</p>

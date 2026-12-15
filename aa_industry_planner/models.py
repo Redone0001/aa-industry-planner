@@ -511,6 +511,22 @@ class ProductionPlan(models.Model):
         ]
 
 
+class ProfitabilityAudit(models.Model):
+    """A point-in-time financial record that survives the source plan."""
+
+    user = models.ForeignKey(USER, on_delete=models.CASCADE, related_name="profitability_audits")
+    plan = models.ForeignKey(
+        ProductionPlan, on_delete=models.SET_NULL, null=True, related_name="profitability_audits"
+    )
+    name = models.CharField(max_length=120, blank=True)
+    plan_name = models.CharField(max_length=250)
+    created_at = models.DateTimeField(auto_now_add=True)
+    snapshot = models.JSONField()
+
+    class Meta:
+        ordering = ["-created_at", "-pk"]
+
+
 class PlanTarget(models.Model):
     """An additional output. ProductionPlan stores the first output of every plan."""
 
