@@ -4,7 +4,7 @@ from decimal import Decimal
 from django.urls import reverse
 
 from aa_industry_planner.models import ProfitabilityAudit
-from aa_industry_planner.services.planning import create_plan_for_targets
+from aa_industry_planner.services.planning import create_plan_for_targets, refresh_plan
 from aa_industry_planner.services.profitability import calculate_audit
 
 from .conftest import add_recipe
@@ -191,3 +191,90 @@ def test_legacy_plan_can_save_and_invalid_amounts_keep_a_draft(user, client, typ
     response = client.post(url, {"revision": revision, "action": "save"})
     assert response.status_code == 302
     assert ProfitabilityAudit.objects.get().snapshot["result"]["totals"]["profit"] is None
+
+
+def test_revise_saved_audit_with_original_quantities_and_quotes(user, other_user, client, types):
+    add_recipe(types, 1, {5: 2})
+    plan = create_plan_for_targets(user, {1: 10}, "December build", False, default_me=0)
+    plan.snapshot["full_production"]["nodes"]["1"]["estimated_job_cost"] = "10"
+    plan.snapshot["market_prices"] = {
+        "buy_prices": {"1": "100", "5": "2"},
+        "sell_prices": {"5": "4"},
+    }
+    plan.save(update_fields=["snapshot"])
+    client.force_login(user)
+    plan_url = reverse("aa_industry_planner:plan_profitability", args=[plan.pk])
+    initial = client.get(plan_url)
+    response = client.post(
+        plan_url,
+        {
+            "action": "save",
+            "name": "Original forecast",
+            "revision": initial.context["revision"],
+            "adjustments": json.dumps(
+                {
+                    "prices": {"5": ["split", None]},
+                    "sales": {"1": ["manual", "120"]},
+                    "charges": [{"item": "", "description": "Hauling", "amount": "200"}],
+                }
+            ),
+        },
+    )
+    original = ProfitabilityAudit.objects.get()
+    original_snapshot = original.snapshot
+    original_url = response.url
+    revise_url = reverse("aa_industry_planner:revise_profitability_audit", args=[original.pk])
+    assert revise_url.encode() in client.get(original_url).content
+
+    refreshed, _ = refresh_plan(user, plan.pk, target_quantities={1: 50})
+    refreshed.snapshot["market_prices"]["sell_prices"]["5"] = "200"
+    refreshed.save(update_fields=["snapshot"])
+
+    edit = client.get(revise_url)
+    assert edit.context["result"] == original_snapshot["result"]
+    assert edit.context["form"]["name"].value() == "Original forecast"
+    assert b'data-mode="split"' in edit.content
+    assert b'value="120"' in edit.content
+    assert b'value="Hauling"' in edit.content
+    data = {
+        "name": "Updated forecast",
+        "revision": edit.context["revision"],
+        "adjustments": json.dumps(
+            {
+                "prices": {"5": ["sell", None]},
+                "charges": [{"item": "", "description": "Hauling", "amount": "100"}],
+            }
+        ),
+    }
+    preview = client.post(revise_url, dict(data, action="preview"))
+    assert preview.context["result"]["outputs"][0]["quantity"] == 10
+    assert preview.context["result"]["totals"]["cost"] == 190
+    assert preview.context["result"]["totals"]["profit"] == 810
+    assert ProfitabilityAudit.objects.count() == 1
+
+    response = client.post(revise_url, dict(data, action="save"))
+    revision = original.revisions.get()
+    assert revision.plan_id == plan.pk
+    assert revision.snapshot["basis"] == original_snapshot["basis"]
+    assert original_snapshot["result"]["totals"]["profit"] == "930"
+    original.refresh_from_db()
+    assert original.snapshot == original_snapshot
+    assert response.status_code == 302
+    saved_url = reverse("aa_industry_planner:profitability_audit", args=[revision.pk])
+    assert response.url == saved_url
+    assert original_url.encode() in client.get(saved_url).content
+    assert saved_url.encode() in client.get(original_url).content
+    history = reverse("aa_industry_planner:plan_profitability_audits", args=[plan.pk])
+    assert saved_url.encode() in client.get(history).content
+
+    client.force_login(other_user)
+    assert client.get(revise_url).status_code == 404
+    assert client.post(revise_url, dict(data, action="save")).status_code == 404
+
+    client.force_login(user)
+    plan.delete()
+    revise_revision = reverse("aa_industry_planner:revise_profitability_audit", args=[revision.pk])
+    assert client.get(revise_revision).status_code == 200
+    response = client.post(revise_revision, dict(data, action="save"))
+    assert response.status_code == 302
+    assert revision.revisions.get().plan_id is None

@@ -46,6 +46,7 @@
     for (const group of groups) {
       const prices = group.dataset.priceKind === "sale" ? draft.sales : draft.prices;
       const choice = prices?.[group.dataset.item];
+      if (choice === undefined) setMode(group, "");
       if (!Array.isArray(choice)) continue;
       const [mode, amount] = choice;
       if (!["manual", "buy", "sell", "split"].includes(mode)) continue;

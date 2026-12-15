@@ -18,7 +18,7 @@
       <div><strong>{{ audit.name|default:audit.plan_name }}</strong>
         {% if audit.name %}<small>{{ audit.plan_name }}</small>{% endif %}
       </div>
-      <span>{{ audit.created_at|date:'d M Y H:i T' }}</span>
+      <span>{% if audit.previous_version_id %}Revision · {% endif %}{{ audit.created_at|date:'d M Y H:i:s T' }}</span>
     </a>
     {% empty %}
     <p class="text-body-secondary mb-0">No profitability audits saved yet.</p>

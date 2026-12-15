@@ -27,13 +27,13 @@ The interface inherits the selected Alliance Auth theme (including Flatly, Darkl
 Requires Python 3.11+, Alliance Auth 5.6.x and its existing database, Redis, Celery worker and Beat infrastructure. Install from the public GitHub repository in the AA virtual environment:
 
 ```sh
-python -m pip install "aa-industry-planner @ git+https://github.com/Redone0001/aa-industry-planner.git@v0.11.0"
+python -m pip install "aa-industry-planner @ git+https://github.com/Redone0001/aa-industry-planner.git@v0.11.1"
 ```
 
 To include Discord Multiverse:
 
 ```sh
-python -m pip install "aa-industry-planner[discord] @ git+https://github.com/Redone0001/aa-industry-planner.git@v0.11.0"
+python -m pip install "aa-industry-planner[discord] @ git+https://github.com/Redone0001/aa-industry-planner.git@v0.11.1"
 ```
 
 The public HTTPS installation does not require GitHub authentication.
@@ -42,7 +42,7 @@ To upgrade an existing planner installation, activate the AA virtual environment
 
 ```sh
 python -m pip install --upgrade --no-deps \
-  "aa-industry-planner @ git+https://github.com/Redone0001/aa-industry-planner.git@v0.11.0"
+  "aa-industry-planner @ git+https://github.com/Redone0001/aa-industry-planner.git@v0.11.1"
 python manage.py migrate aa_industry_planner
 python manage.py collectstatic --noinput
 ```
@@ -53,7 +53,7 @@ Existing apps may require SDE 0.2.x. The planner supports that version and does 
 
 ```sh
 python -m pip install --upgrade \
-  "aa-industry-planner @ git+https://github.com/Redone0001/aa-industry-planner.git@v0.11.0" \
+  "aa-industry-planner @ git+https://github.com/Redone0001/aa-industry-planner.git@v0.11.1" \
   "django-eveonline-sde==0.2.0" \
   "django-esi==10.1.0" \
   "django-modeltranslation==0.19.17"
@@ -205,6 +205,8 @@ The drill-down material table shows saved Janice Jita 4-4 buy and sell quotes pe
 Open **Check profitability** in the drill-down for the per-unit and total costs of each target and every component before inventory. The audit allocates shared production costs by units consumed and includes the cost of whole runs. Purchased inputs start at Jita sell and target revenue starts at Jita buy. Pick either quote, **Split** for their midpoint, or enter your own ISK per unit. A price set on a built input changes the value used by its consuming steps. The component still shows its rolled-up build cost. Add one-time charges such as hauling to any item or the whole plan. Whole-plan charges appear in the plan total. Expected revenue covers requested final quantities.
 
 Use **Recalculate** to preview or **Save audit** to keep a dated copy of the quantities, quotes, fees, overrides and results. Reopen it from **Saved audits** in the drill-down or on the Production page. Saved audits belong to the plan owner and remain available after the plan is refreshed or removed.
+
+Open a saved audit and choose **Edit as new version** to adjust its prices and extra costs using the quantities, installation estimates, and Jita quotes from that audit. **Save new version** creates a dated record linked to the earlier version. Both versions appear in **Saved audits** and link to each other.
 
 Hover or focus the installation estimate to see its saved calculation: EIV per run/total, full published system index, cost multiplier, facility tax, SCC, Alpha tax, rounded components and total. Clicking the fee focuses the breakdown without opening the step; Escape dismisses it. **Installation fee calculation inputs** inside the expanded step lists the exact adjusted prices, base quantities and grouped per-job calculations. Existing snapshots retain their saved fees and prompt for **Refresh plan** to capture the new audit trail.
 

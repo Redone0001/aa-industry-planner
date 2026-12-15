@@ -518,6 +518,9 @@ class ProfitabilityAudit(models.Model):
     plan = models.ForeignKey(
         ProductionPlan, on_delete=models.SET_NULL, null=True, related_name="profitability_audits"
     )
+    previous_version = models.ForeignKey(
+        "self", on_delete=models.SET_NULL, null=True, blank=True, related_name="revisions"
+    )
     name = models.CharField(max_length=120, blank=True)
     plan_name = models.CharField(max_length=250)
     created_at = models.DateTimeField(auto_now_add=True)

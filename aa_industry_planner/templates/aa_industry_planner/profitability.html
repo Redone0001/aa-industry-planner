@@ -3,11 +3,17 @@
 {% block industry_content %}
 <div class="aip-section-heading">
   <div>
-    <h2 class="h5">{% if audit %}{{ audit.name|default:"Saved profitability audit" }}{% else %}Profitability audit{% endif %}</h2>
+    <h2 class="h5">{% if audit %}{{ audit.name|default:"Saved profitability audit" }}{% elif source %}New audit version{% else %}Profitability audit{% endif %}</h2>
     {% if basis %}<p>{{ basis.plan_name }}</p>{% endif %}
-    {% if audit %}<p class="small text-body-secondary">Saved {{ audit.created_at|date:'d M Y H:i T' }}</p>{% endif %}
+    {% if audit %}<p class="small text-body-secondary">Saved {{ audit.created_at|date:'d M Y H:i:s T' }}</p>{% endif %}
+    {% if source %}
+      <p class="small text-body-secondary">Based on <a href="{% url 'aa_industry_planner:profitability_audit' source.pk %}">the audit saved {{ source.created_at|date:'d M Y H:i:s T' }}</a>.</p>
+    {% elif audit.previous_version_id %}
+      <p class="small text-body-secondary">Based on <a href="{% url 'aa_industry_planner:profitability_audit' audit.previous_version_id %}">this earlier version</a>.</p>
+    {% endif %}
   </div>
   <div class="aip-actions">
+    {% if audit %}<a class="btn btn-primary" href="{% url 'aa_industry_planner:revise_profitability_audit' audit.pk %}">Edit as new version</a>{% endif %}
     {% if plan_id %}
     <a class="btn btn-outline-primary" href="{% url 'aa_industry_planner:plan_drilldown' plan_id %}">Back to drilldown</a>
     <a class="btn btn-outline-secondary" href="{% url 'aa_industry_planner:plan_profitability_audits' plan_id %}">Saved audits</a>
@@ -16,6 +22,19 @@
     {% endif %}
   </div>
 </div>
+{% if revisions %}
+<details class="aip-panel card aip-plan-panel">
+  <summary class="h6">Versions based on this audit</summary>
+  <div class="aip-list">
+    {% for revision in revisions %}
+      <a href="{% url 'aa_industry_planner:profitability_audit' revision.pk %}">
+        <strong>{{ revision.name|default:revision.plan_name }}</strong>
+        <span>{{ revision.created_at|date:'d M Y H:i:s T' }}</span>
+      </a>
+    {% endfor %}
+  </div>
+</details>
+{% endif %}
 {% if calculation_error %}
 <p class="alert alert-warning">{{ calculation_error }}</p>
 {% else %}
@@ -37,6 +56,7 @@
 <section class="aip-panel card" aria-labelledby="profitability-total">
   <h3 class="h5" id="profitability-total">Plan profitability</h3>
   <p class="small text-body-secondary">This estimate covers the full production chain. Purchase costs default to Jita sell and revenue to Jita buy. Split uses the midpoint of the two quotes.</p>
+  {% if source %}<p class="small text-body-secondary">This version uses the saved quantities, installation estimates, and Jita quotes from the source audit.</p>{% endif %}
   <dl class="aip-audit-totals mb-3">
     <div><dt>Total cost</dt><dd>{{ result.totals.cost|floatformat:"-2g"|default:"—" }}{% if result.totals.cost != None %} ISK{% endif %}</dd></div>
     <div><dt>Revenue</dt><dd>{{ result.totals.revenue|floatformat:"-2g"|default:"—" }}{% if result.totals.revenue != None %} ISK{% endif %}</dd></div>
@@ -45,13 +65,13 @@
   </dl>
   <p class="small mb-2">Whole-plan extra costs · {{ result.plan_extra|floatformat:"-2g" }} ISK{% if result.has_retained %} · Extra intermediate stock · {{ result.retained_cost|floatformat:"-2g"|default:"—" }} ISK{% endif %}</p>
   {% if result.totals.profit == None %}<p class="text-warning mb-2">Profit is unavailable until all required prices and installation fees are known.</p>{% endif %}
-  <p class="small text-body-secondary mb-0">{% if prices_fetched_at %}Jita quotes fetched {{ prices_fetched_at|date:'d M Y H:i T' }}.{% else %}This plan has no dated Jita quotes.{% endif %}{% if basis.quotes.refresh_failed %} The last price refresh failed.{% endif %}</p>
+  <p class="small text-body-secondary mb-0">{% if prices_fetched_at %}Jita quotes fetched {{ prices_fetched_at|date:'d M Y H:i T' }}.{% else %}No dated Jita quotes were saved.{% endif %}{% if basis.quotes.refresh_failed %} The last price refresh failed.{% endif %}</p>
   {% if basis.legacy_estimate %}<p class="small text-warning mt-2 mb-0">This older plan’s full estimate uses the recipes and facilities available when the audit was calculated.</p>{% endif %}
   <nav class="aip-actions small mt-3" aria-label="Audit sections">
     <a href="#profitability-outputs">Final outputs</a>
     <a href="#profitability-components">Build costs and inputs</a>
     <a href="#profitability-extra-costs">Extra costs</a>
-    {% if form %}<a href="#profitability-save">Save audit</a>{% endif %}
+    {% if form %}<a href="#profitability-save">{% if source %}Save new version{% else %}Save audit{% endif %}</a>{% endif %}
   </nav>
 </section>
 
@@ -151,7 +171,7 @@
     <p role="status" class="small mb-2" data-audit-dirty hidden>Recalculate to preview your changes.</p>
     <div class="aip-actions">
       <button type="submit" class="btn btn-outline-primary" name="action" value="preview" disabled>Recalculate</button>
-      <button type="submit" class="btn btn-primary" name="action" value="save" disabled>Save audit</button>
+      <button type="submit" class="btn btn-primary" name="action" value="save" disabled>{% if source %}Save new version{% else %}Save audit{% endif %}</button>
     </div>
   </section>
 </form>

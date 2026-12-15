@@ -310,11 +310,26 @@ def plan_profitability(request, pk):
     except PlanningError as exc:
         return page(request, "profitability", plan_id=pk, calculation_error=str(exc))
 
+    return _profitability_editor(request, basis, plan_id=pk)
+
+
+@planner_access
+@require_http_methods(["GET", "POST"])
+@never_cache
+@transaction.atomic
+def revise_profitability_audit(request, audit_id):
+    source = get_object_or_404(ProfitabilityAudit, pk=audit_id, user=request.user)
+    return _profitability_editor(
+        request, source.snapshot["basis"], plan_id=source.plan_id, source=source
+    )
+
+
+def _profitability_editor(request, basis, *, plan_id, source=None):
     revision = sha256(json.dumps(basis, sort_keys=True).encode()).hexdigest()
     form = ProfitabilityForm(
         request.POST if request.method == "POST" else None,
         basis=basis,
-        initial={"revision": revision},
+        initial={"revision": revision, "name": source.name if source else ""},
     )
     adjustments = {"prices": {}, "sales": {}, "charges": []}
     changed = False
@@ -322,11 +337,22 @@ def plan_profitability(request, pk):
     if valid:
         adjustments = form.cleaned_data["adjustments"]
         changed = form.cleaned_data["revision"] != revision
-    result = calculate_audit(basis, adjustments)
+    result = (
+        source.snapshot["result"] if source and not valid else calculate_audit(basis, adjustments)
+    )
     if valid and not changed and request.POST.get("action") == "save":
+        if source and plan_id is not None:
+            # The plan may have been deleted since we read the saved audit.
+            plan_id = (
+                ProductionPlan.objects.select_for_update()
+                .filter(pk=plan_id, user=request.user)
+                .values_list("pk", flat=True)
+                .first()
+            )
         audit = ProfitabilityAudit.objects.create(
             user=request.user,
-            plan=production,
+            plan_id=plan_id,
+            previous_version=source,
             name=form.cleaned_data["name"],
             plan_name=basis["plan_name"],
             snapshot=json_safe({"basis": basis, "adjustments": adjustments, "result": result}),
@@ -336,7 +362,8 @@ def plan_profitability(request, pk):
     return page(
         request,
         "profitability",
-        plan_id=pk,
+        plan_id=plan_id,
+        source=source,
         basis=basis,
         result=result,
         adjustment_draft=form["adjustments"].value() if form.errors else "",
@@ -357,6 +384,7 @@ def profitability_audit(request, audit_id):
         request,
         "profitability",
         audit=audit,
+        revisions=audit.revisions.filter(user=request.user).defer("snapshot"),
         plan_id=audit.plan_id,
         basis=basis,
         result=audit.snapshot["result"],

@@ -9,6 +9,11 @@ urlpatterns = [
     path("plans/", views.plans, name="plans"),
     path("plans/audits/", views.profitability_audits, name="profitability_audits"),
     path("plans/audits/<int:audit_id>/", views.profitability_audit, name="profitability_audit"),
+    path(
+        "plans/audits/<int:audit_id>/revise/",
+        views.revise_profitability_audit,
+        name="revise_profitability_audit",
+    ),
     path("production-queue/", views.production_queue, name="production_queue"),
     path("plans/archived/remove/", views.delete_archived_plans, name="delete_archived_plans"),
     path("plans/<int:pk>/", views.plan_detail, name="plan"),
