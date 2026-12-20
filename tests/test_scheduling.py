@@ -59,6 +59,7 @@ def test_batches_use_parallel_slots_and_keep_the_smaller_final_job():
     parallel = estimate_schedule(rows, prefs(reaction=2))
     assert parallel["duration"] == 30
     assert rows[0].timing["remaining_jobs"] == 3
+    assert dict(rows[0].timing["remaining_batches"]) == {2: 2, 1: 1}
     serial = estimate_schedule(rows, prefs(reaction=1))
     assert serial["duration"] == 50
 
@@ -181,6 +182,7 @@ def test_two_oversize_linked_jobs_cover_output_without_reinstalling_it():
     rows[1].details["materials"] = {"1": 98}
     result = estimate_schedule(rows, prefs(reaction=0), linked, now)
     assert rows[0].timing["remaining_jobs"] == 0
+    assert not rows[0].timing["remaining_batches"]
     assert rows[0].timing["finish_seconds"] == 60
     assert result["duration"] == 70
 

@@ -612,8 +612,9 @@
 .aip-step-summary::-webkit-details-marker { display: none; }
 .aip-step-summary:focus-visible { outline: 2px solid var(--bs-primary); outline-offset: 3px; border-radius: .5rem; }
 .aip-step-summary .aip-step-number { width: 1.8rem; height: 1.8rem; font-size: .75rem; }
+.aip-step-overview { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .25rem 1rem; font-size: .875rem; }
 .aip-step-title { font-size: .875rem; overflow-wrap: anywhere; }
-.aip-step-runs { white-space: nowrap; color: var(--bs-secondary-color, var(--bs-body-color)); }
+.aip-step-runs { display: inline-block; color: var(--bs-secondary-color, var(--bs-body-color)); }
 .aip-step-caret { grid-column: -2; transition: transform .12s; }
 .aip-step[open] > .aip-step-summary .aip-step-caret { transform: rotate(90deg); }
 .aip-step > .aip-step-body { padding: .5rem 1rem 1rem; border-top: 1px solid var(--bs-border-color); }
@@ -720,4 +721,6 @@
   .aip-footer { flex-wrap: wrap; }
   .aip-list > a { align-items: flex-start; flex-direction: column; }
   .aip-step { gap: .75rem; }
+  .aip-step-summary > .aip-step-overview { grid-column: 2 / 4; }
+  .aip-step-summary > .aip-fee { grid-row: 2; justify-self: end; }
 }

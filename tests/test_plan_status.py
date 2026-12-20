@@ -4,6 +4,7 @@ import pytest
 from django.contrib.auth.models import Permission
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.html import strip_tags
 
 from aa_industry_planner.models import Asset, InventorySource, ManualStock, UserPreferences
 from aa_industry_planner.services.jobs import reconcile_jobs, update_progress
@@ -40,6 +41,56 @@ def test_plan_shows_finish_estimate_before_step_counts_and_keeps_deliveries(user
     assert b'data-copy-name-button aria-label="Copy Final product"' in summaries[-1]
 
 
+def test_step_summary_groups_only_the_runs_still_to_start(user, source, types, client):
+    add_recipe(types, 1, {5: 1}, quantity=200, activity="reaction")
+    UserPreferences.objects.create(user=user, reaction_runs=50)
+    plan = create_plan(user, 1, 184_800, use_inventory=False)
+    client.force_login(user)
+    url = reverse("aa_industry_planner:plan", args=[plan.pk])
+
+    # Installed job sizes can differ from the saved plan's 50-run batches.
+    make_job(user, source, job_id=201, activity_id=11, runs=360, status="ready")
+    make_job(user, source, job_id=202, activity_id=11, runs=50)
+    page = client.get(url).content.decode()
+    summary, details = page.split('<summary class="aip-step-summary">')[1].split("</summary>", 1)
+    assert "To start · 10 × 50 runs, 1 × 14 runs" in strip_tags(summary)
+    assert "19 planned jobs" in details and "11 unstarted jobs" in details
+    assert "18 × 50 runs, 1 × 24 runs" in strip_tags(details)
+    assert "50, 50, 50" not in details
+
+    make_job(user, source, job_id=203, activity_id=11, runs=446, status="delivered")
+    make_job(user, source, job_id=204, activity_id=11, runs=50)
+    for view in ("plan", "plan_drilldown"):
+        page = client.get(reverse(f"aa_industry_planner:{view}", args=[plan.pk])).content.decode()
+        assert "To start · 1 × 18 runs" in strip_tags(page)
+        assert "18 × 50 runs, 1 × 24 runs" in strip_tags(page)
+
+
+def test_jobs_to_start_keep_stock_counted_after_a_downstream_job_started(
+    user, source, types, client, assigned_facility
+):
+    add_recipe(types, 1, {2: 1})
+    add_recipe(types, 2, {5: 1})
+    make_job(user, source, runs=1)
+    ManualStock.objects.create(
+        source=InventorySource.objects.create(user=user, kind="manual", name="Stock"),
+        item_type=types[2],
+        facility=assigned_facility,
+        quantity=1,
+    )
+    plan = create_plan(user, 1, 4, blueprint_overrides={2: (None, None, 2)})
+    client.force_login(user)
+    # Three final runs still need components. One component is already in stock.
+    for view in ("plan", "plan_drilldown"):
+        page = client.get(reverse(f"aa_industry_planner:{view}", args=[plan.pk])).content.decode()
+        summary = page.split('<summary class="aip-step-summary">')[1].split("</summary>", 1)[0]
+        assert "Component A" in summary
+        assert "To start · 1 × 2 runs" in strip_tags(summary)
+        assert "1 × 1 run" not in summary
+    queue = client.get(reverse("aa_industry_planner:production_queue"))
+    assert queue.context["multibuy"] == "Raw input 2"
+
+
 def test_two_oversize_jobs_automatically_cover_98_units_without_completing_them(
     user, source, recipes, client
 ):
@@ -56,6 +107,8 @@ def test_two_oversize_jobs_automatically_cover_98_units_without_completing_them(
     assert b"100% ongoing" in response.content
     assert b"50 output units" in response.content
     assert b"2 linked jobs" in response.content
+    assert b"No jobs left to start" in response.content
+    assert "To start ·" not in response.content.decode()
     graph = {n["id"]: n for n in response.context["dependency_graph"]["nodes"]}
     assert graph[1]["state"] == "active" and graph[1]["ongoing"] == 100
     assert set(graph) == {1} and graph[1]["output"] == 0

@@ -45,7 +45,7 @@ def blocked_replenishment_steps(plan, inventory, locations, services, sources):
         step.ongoing_quantity = sum(
             a.quantity for a in step.allocations.all() if a.job.status in {"active", "paused"}
         )
-    remaining, inputs = plan_materials(
+    remaining, inputs, _ = plan_materials(
         plan.snapshot,
         steps,
         plan.calculated_at,

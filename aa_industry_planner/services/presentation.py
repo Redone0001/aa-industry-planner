@@ -263,7 +263,7 @@ def plan_materials(
                 pending.pending_runs * pending.output_per_run if pending else node.get("output", 0)
             ),
         )
-    return remaining, step_inputs
+    return remaining, step_inputs, consumed
 
 
 def step_inventory(

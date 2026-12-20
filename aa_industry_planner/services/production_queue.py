@@ -16,7 +16,13 @@ from aa_industry_planner.models import Facility, FacilityService
 from .inventory import planning_stock
 from .locations import InventoryLocations
 from .readiness import job_inputs_for_plan, multibuy_line
-from .scheduling import remaining_work, saved_targets, target_inventory, target_production
+from .scheduling import (
+    remaining_work,
+    saved_targets,
+    stock_consumption_since,
+    target_inventory,
+    target_production,
+)
 
 STOCK, DELIVERED, AWAITING_DELIVERY = range(3)
 
@@ -163,6 +169,7 @@ def production_queue(user, plans):
             steps,
             target_demand=target_demand,
             include_external=True,
+            stock_consumption=stock_consumption_since(steps, production.calculated_at),
         )
         for step_work in sorted(work.values(), key=lambda row: row.step.position):
             step = step_work.step

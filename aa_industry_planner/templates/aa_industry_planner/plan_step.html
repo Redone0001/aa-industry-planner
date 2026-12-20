@@ -2,21 +2,28 @@
 <details class="aip-step {% if step.checked %}is-reviewed{% endif %}" data-step-collapse data-progress="{{ step.progress }}" data-state="{{ step.state }}" data-shared="{{ step.shared|yesno:'true,false' }}" data-review-item="{{ step.item_type_id }}" id="step-{{ step.position }}">
   <summary class="aip-step-summary">
     <span class="aip-step-number badge text-bg-secondary rounded-circle">{{ step.position }}</span>
-    <span class="aip-step-title">
-      {% include 'aa_industry_planner/copy_name.html' with name=step.item_type.name name_class='aip-step-name fw-bold' only %}
-      <span class="aip-step-runs">× {{ step.output_quantity|quantity }} · {{ step.runs|quantity }} run{{ step.runs|pluralize }}</span>
-      {% if step.timing.not_needed and step.progress < 100 %}<small>No more jobs needed for the target</small>{% elif step.timing.finish_seconds %}<small>Estimated finish in {{ step.timing.finish_seconds|duration }}</small>{% elif step.timing.finish_seconds == None and step.timing.reason %}<small>{{ step.timing.reason }}</small>{% endif %}
-      {% if step.profitability.buy.ratio or step.profitability.sell.ratio %}<small>Profitability · Jita buy {{ step.profitability.buy.ratio|percentage }} · Jita sell {{ step.profitability.sell.ratio|percentage }}</small>{% endif %}
+    <span class="aip-step-overview">
+      <span class="aip-step-title">
+        {% include 'aa_industry_planner/copy_name.html' with name=step.item_type.name name_class='aip-step-name fw-bold' only %}
+        <span class="aip-step-runs">× {{ step.output_quantity|quantity }} · {{ step.runs|quantity }} run{{ step.runs|pluralize }}</span>
+        {% if step.timing.not_needed and step.progress < 100 %}<small>No more jobs needed for the target</small>{% elif step.timing.finish_seconds %}<small>Estimated finish in {{ step.timing.finish_seconds|duration }}</small>{% elif step.timing.finish_seconds == None and step.timing.reason %}<small>{{ step.timing.reason }}</small>{% endif %}
+        {% if step.profitability.buy.ratio or step.profitability.sell.ratio %}<small>Profitability · Jita buy {{ step.profitability.buy.ratio|percentage }} · Jita sell {{ step.profitability.sell.ratio|percentage }}</small>{% endif %}
+      </span>
+      {% include 'aa_industry_planner/jobs_to_start.html' with batches=step.timing.remaining_batches running=step.timing.running only %}
     </span>
     <span class="aip-state-badge" data-state="{{ step.state }}">{{ step.state_label }}{% if step.needs_haul %} · haul inputs{% endif %}</span>
     {% include 'aa_industry_planner/installation_fee.html' %}
     <span class="aip-step-caret" aria-hidden="true">▸</span>
   </summary>
   <div class="aip-step-body">
-    <p>{{ step.get_activity_display }} · {{ step.details.batches|length }} planned job{{ step.details.batches|length|pluralize }} · {{ step.details.estimated_seconds|duration }} total job time{% if step.allocations.all %} · {{ step.allocations.all|length }} linked job{{ step.allocations.all|length|pluralize }}{% endif %}</p>
+    <p>
+      {{ step.get_activity_display }} · {{ step.details.batches|length|quantity }} planned job{{ step.details.batches|length|pluralize }}
+      {% if step.batch_counts %}· {% include 'aa_industry_planner/job_batches.html' with batches=step.batch_counts only %}{% endif %}
+      · {{ step.details.estimated_seconds|duration }} total job time{% if step.allocations.all %} · {{ step.allocations.all|length|quantity }} linked job{{ step.allocations.all|length|pluralize }}{% endif %}
+    </p>
     {% if step.removed_runs %}<p>{{ step.removed_runs|quantity }} run{{ step.removed_runs|pluralize }} covered by planned purchases.</p>{% endif %}
     {% if step.timing.remaining_jobs or step.timing.finish_seconds %}<p>
-      {% if step.timing.remaining_jobs %}{{ step.timing.remaining_jobs }} unstarted job{{ step.timing.remaining_jobs|pluralize }}.{% endif %}
+      {% if step.timing.remaining_jobs %}{{ step.timing.remaining_jobs|quantity }} unstarted job{{ step.timing.remaining_jobs|pluralize }}.{% endif %}
       {% if step.timing.start_at %}First new job {{ step.timing.start_at|date:'d M H:i:s T' }}.{% endif %}
       {% if step.timing.finish_seconds %}Estimated step finish <strong>{{ step.timing.finish_at|date:'d M H:i:s T' }}</strong>.{% endif %}
       {% if step.timing.formula_limit %}Parallel reaction jobs limited to {{ step.timing.formula_limit }} by formula supply.{% endif %}
@@ -38,10 +45,9 @@
         </tbody>
       </table>
     </div>
-    <h4 class="h6 mt-3">Materials, job batches & linked jobs</h4>
+    <h4 class="h6 mt-3">Materials & linked jobs</h4>
     {% include 'aa_industry_planner/step_materials.html' %}
-    <p class="mt-3">Runs per job: {{ step.details.batches|join:', ' }}</p>
-    <p>{% if step.activity == "manufacturing" %}Blueprint #{{ step.blueprint_type_id }} · ME {{ step.details.context.me }} / TE {{ step.details.context.te }}{% else %}Reaction formula #{{ step.blueprint_type_id }}{% endif %}</p>
+    <p class="mt-3">{% if step.activity == "manufacturing" %}Blueprint #{{ step.blueprint_type_id }} · ME {{ step.details.context.me }} / TE {{ step.details.context.te }}{% else %}Reaction formula #{{ step.blueprint_type_id }}{% endif %}</p>
     {% for allocation in step.allocations.all %}<div class="aip-job-link">Job #{{ allocation.job.job_id }} · {{ allocation.actual_output|quantity }} output units ({{ allocation.quantity|quantity }} credited) · {{ allocation.job.status }}{% if allocation.job.cost != None %} · Installed fee: {{ allocation.job.cost|compact_isk }}{% endif %}<form method="post" action="{% url 'aa_industry_planner:unlink_job' allocation.pk %}">{% csrf_token %}<button class="btn btn-link btn-sm">Unlink</button></form></div>{% endfor %}
     {% if step.fee.breakdown %}<details class="aip-details"><summary>Installation fee calculation inputs</summary>
       <p>EIV uses the recipe’s base materials and CCP adjusted prices, before ME or facility material bonuses.</p>

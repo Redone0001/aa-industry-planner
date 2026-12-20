@@ -107,6 +107,7 @@ def plan_drilldown(user, production, steps):
                 runs=node["runs"],
                 batch_counts=Counter(node["batches"]).items(),
                 batch_total=len(node["batches"]),
+                remaining_batches=current.batches.items() if current else (),
                 completed=completed,
                 ongoing=ongoing,
                 pending=pending * current.output_per_run if pending else 0,

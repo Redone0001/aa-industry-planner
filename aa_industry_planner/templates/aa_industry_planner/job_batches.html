@@ -1,0 +1,1 @@
+{% load industry %}{% for runs, count in batches %}<span class="text-nowrap">{{ count|quantity }} × {{ runs|quantity }} run{{ runs|pluralize }}</span>{% if not forloop.last %}, {% endif %}{% endfor %}

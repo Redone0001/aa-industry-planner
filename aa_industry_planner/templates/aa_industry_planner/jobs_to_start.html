@@ -1,0 +1,5 @@
+{% if batches %}
+  <span>To start · <strong>{% include 'aa_industry_planner/job_batches.html' %}</strong></span>
+{% elif running %}
+  <span class="text-body-secondary">No jobs left to start</span>
+{% endif %}

@@ -358,6 +358,7 @@ def estimate_schedule(
     *,
     target_demand=None,
     reaction_formulas=None,
+    stock_consumption=None,
 ):
     now = now or timezone.now()
     slots = {activity: getattr(preferences, f"{activity}_slots") for activity in ACTIVITIES}
@@ -376,7 +377,9 @@ def estimate_schedule(
         )
         heapify(free_slots[activity])
 
-    work, consumers = remaining_work(steps, root_id, target_demand=target_demand)
+    work, consumers = remaining_work(
+        steps, root_id, target_demand=target_demand, stock_consumption=stock_consumption
+    )
     pools_by_key = {}
     for key, supply in (reaction_formulas or {}).items():
         pool = [0] * min(slots["reaction"], supply.available)
@@ -437,6 +440,8 @@ def estimate_schedule(
             finish_seconds=None,
             running=running,
             remaining_jobs=jobs,
+            # The forecast consumes row.batches as it schedules each job.
+            remaining_batches=tuple(row.batches.items()),
             reason=reason,
             not_needed=row.needed == 0,
             formula_limit=formula_limit,

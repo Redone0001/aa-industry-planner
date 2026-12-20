@@ -1,5 +1,5 @@
 import json
-from collections import defaultdict
+from collections import Counter, defaultdict
 from functools import wraps
 from hashlib import sha256
 from urllib.parse import urlencode
@@ -424,7 +424,7 @@ def _plan_material_view(production, steps, locations, stock=None):
         buy_stock = (
             stock if stock is not None else planning_stock(locations.user, transfer_names).by_location
         )
-    remaining, _ = plan_materials(
+    remaining, _, consumed = plan_materials(
         display_snapshot,
         steps,
         production.calculated_at,
@@ -432,7 +432,7 @@ def _plan_material_view(production, steps, locations, stock=None):
         stock_names=transfer_names,
         live_locations=locations if buy_stock is not None else None,
     )
-    return display_snapshot, remaining
+    return display_snapshot, remaining, consumed
 
 
 @planner_access
@@ -446,7 +446,7 @@ def plan_buy_list(request, pk):
     snapshot = production.snapshot
     steps = list(current_plan_steps().filter(plan=production))
     locations = InventoryLocations(request.user)
-    _, remaining = _plan_material_view(production, steps, locations)
+    _, remaining, _ = _plan_material_view(production, steps, locations)
     checked = set(production.checklist.filter(checked=True).values_list("item_type_id", flat=True))
     preferences = UserPreferences.objects.filter(user=request.user).first() or UserPreferences()
     data = _buy_list_context(
@@ -637,17 +637,18 @@ def _plan_page(request, production, settings_form=None, blueprints_formset=None)
     )
     preferences, _ = UserPreferences.objects.get_or_create(user=request.user)
     capacity = capacity_status(request.user, preferences)
+    display_snapshot, remaining, consumed = _plan_material_view(
+        production, steps, locations, inventory.by_location
+    )
     timing = estimate_schedule(
         steps,
         preferences,
         capacity["jobs"],
         target_demand=target_demand,
         reaction_formulas=reaction_formulas,
+        stock_consumption=consumed,
     )
 
-    display_snapshot, remaining = _plan_material_view(
-        production, steps, locations, inventory.by_location
-    )
     job_inputs = job_inputs_for_plan(steps, asset_dates, locations.names, target_demand)
     reservations = annotate_steps(
         steps,
@@ -696,6 +697,7 @@ def _plan_page(request, production, settings_form=None, blueprints_formset=None)
     graph_nodes = {n["id"]: n for n in dependency_graph["nodes"]}
     cost = plan_cost(snapshot)
     for step in steps:
+        step.batch_counts = Counter(step.details.get("batches", ())).items()
         step.remaining_materials = remaining.get(str(step.item_type_id), {}).get("materials", {})
         step.input_inventory = step_inputs.get(step.item_type_id, [])
         step.dependency_positions = [
