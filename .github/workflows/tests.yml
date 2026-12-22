@@ -5,15 +5,23 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        python-version: ["3.11", "3.12"]
-        dependency-profile: ["legacy", "current"]
+        include:
+          - {python-version: "3.11", aa: "5.6.0", dependency-profile: legacy, extra: discord}
+          - {python-version: "3.11", aa: "5.6.0", dependency-profile: current, extra: discord}
+          - {python-version: "3.12", aa: "5.7.1", dependency-profile: legacy, extra: discord}
+          - {python-version: "3.12", aa: "5.7.1", dependency-profile: current, extra: discord}
+          - {python-version: "3.12", aa: "6.0.0a2", dependency-profile: current, extra: aa6}
+          - {python-version: "3.14", aa: "6.0.0a2", dependency-profile: current, extra: aa6}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
       - run: sudo apt-get update && sudo apt-get install -y default-libmysqlclient-dev pkg-config
-      - run: pip install -c constraints/aa-${{ matrix.dependency-profile }}.txt '.[test,discord]'
+      - run: >-
+          python -m pip install -c constraints/aa-${{ matrix.dependency-profile }}.txt
+          'allianceauth==${{ matrix.aa }}' '.[test,${{ matrix.extra }}]'
+      - run: python -m pip check
       - run: ruff check aa_industry_planner tests scripts
       - run: pytest -q
       - run: node --test tests/*.test.cjs

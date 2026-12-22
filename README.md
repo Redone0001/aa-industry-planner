@@ -2,7 +2,7 @@
 
 An installable Alliance Auth application for industrialists. It plans manufacturing and reaction chains from EVE SDE recipes, tracks connected industry jobs, and maintains inventory targets.
 
-Version 0.6.0 adds saved Janice input pricing, collapsible blueprint and formula panels, and more accurate BPC availability. Version 0.5.0 introduced local blueprint checks and reaction estimates based on formula availability. Automated tests use real Alliance Auth 5.6, Django 5.2 and eveuniverse 2.2 models on SQLite, with both SDE 0.2.0 / django-esi 10.1.0 / modeltranslation 0.19.17 and SDE 2.0.0 / django-esi 10.2.0 / modeltranslation 0.20.6 compatibility profiles.
+**0.12.0a1** is an untagged integration build for testing the Alliance Auth 6 migration. It keeps AA 5 support and adds a Django system check for incompatible SDE dependencies.
 
 ## Features
 
@@ -22,38 +22,53 @@ The interface inherits the selected Alliance Auth theme (including Flatly, Darkl
 - Keep one replenishment task per inventory target, updating quantities as stock and known jobs change. Highlight buy/import shortages without creating production plans for them.
 - Provide a notification inbox and per-event preferences. Optional Discord DMs use embedded cards and the user's activated Discord Multiverse account in an administrator-selected guild.
 
-## Install in an existing AA instance
+## Integration requirements
 
-Requires Python 3.11+, Alliance Auth 5.6.x and its existing database, Redis, Celery worker and Beat infrastructure. Install from the public GitHub repository in the AA virtual environment:
+| Alliance Auth | Django | Python for this planner | SDE / django-modeltranslation | django-esi |
+| --- | --- | --- | --- | --- |
+| 5.6.0 | 5.2 | 3.11–3.14 | 0.2.0 / 0.19.17 or 2.0.0 / 0.20.6 | 10.1 or 10.2 |
+| 5.7.1 | 5.2 | 3.12–3.14 | 0.2.0 / 0.19.17 or 2.0.0 / 0.20.6 | 10.1 or 10.2 |
+| 6.0.0a2 | 6.1 | 3.12–3.14 | 2.0.0 / 0.20.6 | 10.1 or 10.2 |
+
+Use the existing AA database, Redis, Celery workers and Beat in an isolated test instance. The planner uses django-eveuniverse 2.2 or 2.3. SDE currently limits Python to versions below 3.15.
+
+- **Before upgrading AA**, back up the database and check every installed app for SDE 2.x support. SDE 0.2.0 and 1.0.0 pin django-modeltranslation 0.19.17, which fails when Django 6 saves existing translated objects. Upgrade the SDE stack and run its migrations on AA 5 first. The planner reports `aa_industry_planner.E001` for this combination on Django 6.
+- **Discord Multiverse 0.0.1 from PyPI** depends on old `eveonline` and `authentication` migrations removed in AA 6. The `discord` extra is for AA 5 only. If Multiverse is installed, resolve its migration dependencies before upgrading AA. The planner's in-app notifications work without it.
+- **Planner data** needs no new migration in this build. Ownership, source and job matching use EVE IDs across both versions. Run the full AA migration procedure for the AA 6 primary key changes. A planner-only migration cannot perform that upgrade.
+
+## Install in an existing AA test instance
+
+The commands below track the integration branch. For repeatable tests, replace `codex/aa-v6-integration` after the final `@` with the full commit SHA. In an AA 6 test virtual environment, pin the prerelease explicitly. The `aa6` extra requires SDE 2.x.
 
 ```sh
-python -m pip install "aa-industry-planner @ git+https://github.com/Redone0001/aa-industry-planner.git@v0.11.4"
+python -m pip install "allianceauth==6.0.0a2" \
+  "aa-industry-planner[aa6] @ git+https://github.com/Redone0001/aa-industry-planner.git@codex/aa-v6-integration"
 ```
 
-To include Discord Multiverse:
+For AA 5, use the base package. Add `[discord]` after the package name to include Discord Multiverse on AA 5.
 
 ```sh
-python -m pip install "aa-industry-planner[discord] @ git+https://github.com/Redone0001/aa-industry-planner.git@v0.11.4"
+python -m pip install "aa-industry-planner @ git+https://github.com/Redone0001/aa-industry-planner.git@codex/aa-v6-integration"
 ```
 
-The public HTTPS installation does not require GitHub authentication.
-
-To upgrade an existing planner installation, activate the AA virtual environment and run:
+For a planner-only upgrade, activate the AA virtual environment after preparing compatible dependencies. The `--no-deps` flag preserves installed versions and skips dependency resolution.
 
 ```sh
 python -m pip install --upgrade --no-deps \
-  "aa-industry-planner @ git+https://github.com/Redone0001/aa-industry-planner.git@v0.11.4"
+  "aa-industry-planner @ git+https://github.com/Redone0001/aa-industry-planner.git@codex/aa-v6-integration"
+python -m pip check
+python manage.py check
 python manage.py migrate aa_industry_planner
 python manage.py collectstatic --noinput
 ```
 
-Restart AA's web and Celery worker processes afterwards. Django applies any pending planner migrations. Refresh existing plans that already counted delivered output as stock or that need a saved full drill-down. The `--no-deps` option preserves the installed SDE and ESI versions.
+Restart AA's web, Celery worker and Beat processes afterwards. Django applies any pending planner migrations. Refresh existing plans that already counted delivered output as stock or that need a saved full drill-down.
 
-Existing apps may require SDE 0.2.x. The planner supports that version and does not require upgrading to SDE 2.x. To preserve the older stack, install with explicit constraints:
+If an **AA 5** installation needs to stay on SDE 0.2.0, use the legacy profile.
 
 ```sh
 python -m pip install --upgrade \
-  "aa-industry-planner @ git+https://github.com/Redone0001/aa-industry-planner.git@v0.11.4" \
+  "aa-industry-planner @ git+https://github.com/Redone0001/aa-industry-planner.git@codex/aa-v6-integration" \
   "django-eveonline-sde==0.2.0" \
   "django-esi==10.1.0" \
   "django-modeltranslation==0.19.17"
@@ -66,7 +81,7 @@ Alternatively, install from a local checkout:
 
 ```sh
 pip install /path/to/aa-industry-planner
-# Include this extra if Discord Multiverse is not already installed:
+# Optional Discord Multiverse on AA 5 only
 pip install '/path/to/aa-industry-planner[discord]'
 ```
 
@@ -82,7 +97,7 @@ INSTALLED_APPS = ["modeltranslation"] + [
     app for app in INSTALLED_APPS if app != "modeltranslation"
 ]
 
-# Optional: install/configure Multiverse using its own instructions.
+# Optional on AA 5 only. Configure Multiverse using its own instructions.
 # INSTALLED_APPS += ["aadiscordmultiverse"]
 ```
 
@@ -343,7 +358,7 @@ ruff check aa_industry_planner tests
 python -m build
 ```
 
-CI runs both profiles in `constraints/` on Python 3.11 and 3.12. Install development dependencies with `python -m pip install -c constraints/aa-legacy.txt ".[test,discord]"` to check the older stack, or use `constraints/aa-current.txt` for the newer stack.
+CI pins AA 5.6.0 on Python 3.11 and AA 5.7.1 on Python 3.12 with both profiles in `constraints/`. AA 6.0.0a2 runs on Python 3.12 and 3.14 with the current profile. For the AA 6 test environment use `python -m pip install -c constraints/aa-current.txt "allianceauth==6.0.0a2" ".[test,aa6]"`. For AA 5 use the corresponding AA pin and `.[test,discord]`. The planner tests mock Discord delivery and run without enabling Multiverse.
 
 `tests.settings` is a local SQLite environment using AA's real models, templates and URL hooks. It replaces production Redis task counters with AA's stub and skips production service-version checks. Do not use it for deployment.
 

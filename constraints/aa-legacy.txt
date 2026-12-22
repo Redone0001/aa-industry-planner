@@ -1,4 +1,5 @@
-# Compatibility profile for AA installations whose other apps require SDE 0.2.
+# AA 5 only. SDE 0.2.0 pins modeltranslation 0.19.17, incompatible with Django 6.
+allianceauth<6
 django-eveonline-sde==0.2.0
 django-esi==10.1.0
 django-modeltranslation==0.19.17
